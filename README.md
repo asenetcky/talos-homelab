@@ -60,9 +60,10 @@ Because Talos runs a strictly locked-down environment (Pod Security Admissions),
 kubectl create namespace argocd
 kubectl create namespace local-path-storage
 kubectl create namespace tailscale
+kubectl create namespace golink
 
 # Grant VIP Talos Permissions
-for ns in argocd local-path-storage tailscale default; do
+for ns in argocd local-path-storage tailscale golink; do
   kubectl label namespace $ns \
     pod-security.kubernetes.io/enforce=privileged \
     pod-security.kubernetes.io/audit=privileged \
