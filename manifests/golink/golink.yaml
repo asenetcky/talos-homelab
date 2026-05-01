@@ -40,7 +40,8 @@ spec:
           mountPath: /data
       containers:
       - name: golink
-        image: ghcr.io/tailscale/golink:main
+        # Pinned from :main on 2026-05-01
+        image: ghcr.io/tailscale/golink@sha256:011e6a242d525df54faec21defed5e3c164d89cb02192fbd950266dfde889d7d
         # Run as a web server, not a standalone Tailscale node
         args: ["-sqlitedb", "/data/golink.db", "-dev-listen", ":8080"]
         ports:
