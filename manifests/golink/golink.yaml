@@ -30,14 +30,10 @@ spec:
       labels:
         app: golink
     spec:
-      # The magic trick to fix root vs. container permissions
-      initContainers:
-      - name: fix-permissions
-        image: busybox
-        command: ["sh", "-c", "chown -R 1000:1000 /data"]
-        volumeMounts:
-        - name: data
-          mountPath: /data
+      securityContext:
+        fsGroup: 1000
+        runAsUser: 1000
+        runAsNonRoot: true
       containers:
       - name: golink
         image: ghcr.io/tailscale/golink:main
