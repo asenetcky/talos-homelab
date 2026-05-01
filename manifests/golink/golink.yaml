@@ -1,0 +1,70 @@
+---
+# 1. THE STORAGE
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: golink-pvc
+  namespace: default
+spec:
+  storageClassName: local-path
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+
+---
+# 2. THE APPLICATION
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: golink
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: golink
+  template:
+    metadata:
+      labels:
+        app: golink
+    spec:
+      # The magic trick to fix root vs. container permissions
+      initContainers:
+      - name: fix-permissions
+        image: busybox
+        command: ["sh", "-c", "chown -R 1000:1000 /data"]
+        volumeMounts:
+        - name: data
+          mountPath: /data
+      containers:
+      - name: golink
+        image: ghcr.io/tailscale/golink:main
+        # Run as a web server, not a standalone Tailscale node
+        args: ["-sqlitedb", "/data/golink.db", "-dev-listen", ":8080"]
+        ports:
+        - containerPort: 8080
+        volumeMounts:
+        - name: data
+          mountPath: /data
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: golink-pvc
+
+---
+# 3. THE TAILSCALE MAGIC
+apiVersion: v1
+kind: Service
+metadata:
+  name: golink
+  namespace: default
+spec:
+  type: LoadBalancer
+  loadBalancerClass: tailscale
+  selector:
+    app: golink
+  ports:
+  - port: 80
+    targetPort: 8080
