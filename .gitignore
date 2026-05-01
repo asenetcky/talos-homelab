@@ -1,0 +1,36 @@
+# ==========================================
+# 🛑 SECRETS & CREDENTIALS (CRITICAL)
+# ==========================================
+# Never commit raw Kubernetes secrets or keys
+*-secret.yaml
+*secret*.yaml
+*.key
+*.pem
+.env
+
+# ==========================================
+# 🔐 CLUSTER ACCESS FILES
+# ==========================================
+# Prevents accidentally committing admin access files
+kubeconfig
+*.kubeconfig
+talosconfig
+*.talosconfig
+
+# ==========================================
+# 🛠️ LOCAL TESTING & SCRATCH FILES
+# ==========================================
+# Keep local experiments out of the main GitOps loop
+scratch/
+temp/
+test/
+*.local.yaml
+*.local.sh
+
+# ==========================================
+# 💻 OS & EDITOR NOISE
+# ==========================================
+.DS_Store
+.vscode/
+.idea/
+*.swp
