@@ -1,0 +1,112 @@
+---
+# 0. THE NAMESPACE — privileged PSA so hostPath/hostNetwork/hostPID/privileged are allowed.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: beszel-agent
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
+
+---
+# 1. THE HUB PUBLIC KEY
+# This is the public SSH key shown by the Beszel hub UI under "Add System".
+# It is NOT sensitive (it's a public key); a Secret is just convention.
+# REPLACE the value below with the actual key from your hub.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: beszel-agent-key
+  namespace: beszel-agent
+type: Opaque
+stringData:
+  KEY: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPHcXduuFCVQa7LZrVjqj4t3gYkQY9SaTZ37E/YidyEF"
+
+---
+# 2. THE DAEMONSET
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: beszel-agent
+  namespace: beszel-agent
+  labels:
+    app: beszel-agent
+spec:
+  selector:
+    matchLabels:
+      app: beszel-agent
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app: beszel-agent
+    spec:
+      hostPID: true
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      tolerations:
+        # schedule on control-plane nodes too
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
+      containers:
+      - name: agent
+        image: henrygd/beszel@sha256:a849ad80814b6a1a3be665304dcace5d4854b3bed7bde4dd1227e8ce1b82d477
+        env:
+        - name: LISTEN
+          value: "45876"
+        - name: KEY
+          valueFrom:
+            secretKeyRef:
+              name: beszel-agent-key
+              key: KEY
+        # gopsutil-style host introspection
+        - name: HOST_PROC
+          value: /hostfs/proc
+        - name: HOST_SYS
+          value: /hostfs/sys
+        - name: HOST_ETC
+          value: /hostfs/etc
+        ports:
+        - name: agent
+          containerPort: 45876
+          hostPort: 45876
+          protocol: TCP
+        securityContext:
+          privileged: true
+          readOnlyRootFilesystem: false
+        volumeMounts:
+        - name: hostfs
+          mountPath: /hostfs
+          readOnly: true
+          mountPropagation: HostToContainer
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            cpu: 200m
+            memory: 128Mi
+        readinessProbe:
+          tcpSocket:
+            port: 45876
+          periodSeconds: 30
+          timeoutSeconds: 5
+        livenessProbe:
+          tcpSocket:
+            port: 45876
+          periodSeconds: 60
+          timeoutSeconds: 10
+          failureThreshold: 3
+      volumes:
+      - name: hostfs
+        hostPath:
+          path: /
+          type: Directory
