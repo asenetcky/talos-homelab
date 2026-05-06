@@ -1,0 +1,98 @@
+---
+# 0. THE NAMESPACE
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: beszel
+
+---
+# 1. THE STORAGE
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: beszel-pvc
+  namespace: beszel
+spec:
+  storageClassName: local-path
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+
+---
+# 2. THE APPLICATION
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: beszel
+  namespace: beszel
+spec:
+  replicas: 1
+  strategy:
+    # SQLite cannot tolerate two writers. Recreate prevents
+    # rolling updates from briefly running two pods.
+    type: Recreate
+  selector:
+    matchLabels:
+      app: beszel
+  template:
+    metadata:
+      labels:
+        app: beszel
+    spec:
+      securityContext:
+        fsGroup: 1000
+        runAsUser: 1000
+        runAsNonRoot: true
+      containers:
+      - name: beszel
+        image: henrygd/beszel@sha256:a849ad80814b6a1a3be665304dcace5d4854b3bed7bde4dd1227e8ce1b82d477
+        env:
+        - name: TZ
+          value: America/New_York
+        ports:
+        - containerPort: 8090
+        volumeMounts:
+        - name: data
+          mountPath: /beszel_data
+        readinessProbe:
+          exec:
+            command: ["/beszel", "health", "--url", "http://localhost:8090"]
+          periodSeconds: 30
+          timeoutSeconds: 10
+        livenessProbe:
+          exec:
+            command: ["/beszel", "health", "--url", "http://localhost:8090"]
+          periodSeconds: 60
+          timeoutSeconds: 10
+          failureThreshold: 3
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: beszel-pvc
+
+---
+# 3. THE TAILSCALE MAGIC
+apiVersion: v1
+kind: Service
+metadata:
+  name: beszel
+  namespace: beszel
+  annotations:
+    tailscale.com/hostname: beszel
+spec:
+  type: LoadBalancer
+  loadBalancerClass: tailscale
+  selector:
+    app: beszel
+  ports:
+  - port: 80
+    targetPort: 8090
