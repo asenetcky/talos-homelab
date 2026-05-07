@@ -1,0 +1,3 @@
+# Bootstrap secrets — NEVER commit
+1password-credentials.json
+.env
