@@ -2,7 +2,10 @@
 
 Adds AVP to the cluster's Argo CD as a ConfigManagementPlugin (CMP) sidecar on `argocd-repo-server`. AVP fetches secret values from 1Password Connect at sync time and substitutes them into manifests with `<path:...>` placeholders.
 
-**Why imperative, not GitOps:** Argo CD doesn't manage itself in this setup yet (open question in the project journal). The manifests here are committed for replay/documentation; applied with `kubectl`.
+**Why under `bootstrap/` and not `manifests/`:**
+- `repo-server-patch.yaml` is a strategic merge patch (no `kind:` field), not a standalone manifest — Argo CD can't reconcile it as-is, only `kubectl patch` can apply it
+- `cmp-plugin.yaml` defines AVP's own discovery regex which contains the literal string `<path` — putting it inside an Argo Application's source path causes AVP to claim its own definition file, then fail to render the patch file alongside it
+- "Argo manages Argo" (with kustomize wrapping) is a future state — see project journal TODO. For now, AVP install is imperative bootstrap.
 
 ## Prerequisites
 
@@ -22,11 +25,11 @@ From the repo root:
 
 ```bash
 # 1. Apply the CMP plugin ConfigMap
-kubectl -n argocd apply -f manifests/argocd/avp/cmp-plugin.yaml
+kubectl -n argocd apply -f bootstrap/argocd-vault-plugin/cmp-plugin.yaml
 
 # 2. Patch argocd-repo-server (adds the AVP sidecar + binary download init)
 kubectl -n argocd patch deploy argocd-repo-server \
-    --patch-file manifests/argocd/avp/repo-server-patch.yaml
+    --patch-file bootstrap/argocd-vault-plugin/repo-server-patch.yaml
 
 # 3. Wait for rollout
 kubectl -n argocd rollout status deploy/argocd-repo-server
