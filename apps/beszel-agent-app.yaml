@@ -9,6 +9,8 @@ spec:
     repoURL: https://github.com/asenetcky/talos-homelab.git
     targetRevision: main
     path: manifests/beszel-agent
+    plugin:
+      name: argocd-vault-plugin
   destination:
     server: https://kubernetes.default.svc
     namespace: beszel-agent

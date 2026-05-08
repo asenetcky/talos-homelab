@@ -13,7 +13,8 @@ metadata:
 # 1. THE HUB PUBLIC KEY
 # This is the public SSH key shown by the Beszel hub UI under "Add System".
 # It is NOT sensitive (it's a public key); a Secret is just convention.
-# REPLACE the value below with the actual key from your hub.
+# Rendered by argocd-vault-plugin at sync time — source of truth is the
+# 1Password item k8s-homelab/beszel-agent-key, field `password`.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -21,7 +22,7 @@ metadata:
   namespace: beszel-agent
 type: Opaque
 stringData:
-  KEY: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPHcXduuFCVQa7LZrVjqj4t3gYkQY9SaTZ37E/YidyEF"
+  KEY: <path:vaults/k8s-homelab/items/beszel-agent-key#password>
 
 ---
 # 2. THE DAEMONSET

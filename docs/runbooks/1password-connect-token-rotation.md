@@ -4,11 +4,12 @@
 
 **Frequency:** every 180 days. Calendar reminder set 14 days before expiry.
 
-| Field | Value |
-| --- | --- |
-| Last rotation | _YYYY-MM-DD_ (fill in) |
-| Next rotation due | _YYYY-MM-DD_ (last + 180d) |
-| Calendar reminder set | _YYYY-MM-DD_ (next rotation − 14d) |
+**Where rotation history lives** — not in this doc. The authoritative records are:
+
+- **1Password.com** — Connect server page shows each token's issue date and expiry
+- **Calendar** — your reminder is the next-action trigger
+
+This runbook intentionally doesn't track dates; manual fields rot when forgotten.
 
 ---
 
@@ -92,11 +93,9 @@ Once a sync has succeeded with the new token:
 2. Find the token from the previous rotation
 3. **Revoke**
 
-### 6. Update tracking
+### 6. Set the next reminder
 
-- Update the **Last rotation** and **Next rotation due** fields at the top of this runbook.
-- Set the next calendar reminder for `next rotation due − 14 days`.
-- Commit the runbook update to git.
+Update your calendar reminder for `(new token expiry) − 14 days`. 1Password.com retains the issue date and expiry on the Connect server page — that's the source of truth, no doc edit needed.
 
 ## Rollback
 

@@ -49,12 +49,16 @@ rm -rf /tmp/talos-homelab
 # for service account setup); credentials and TS_AUTHKEY come straight from
 # 1Password without copy/paste:
 op document get "homelab/op-connect-credentials" --output 1password-credentials.json
-chmod 600 1password-credentials.json
+chmod 644 1password-credentials.json   # must be readable by the container's opuser UID
 echo "TS_AUTHKEY=$(op item get 'homelab/ts-authkey-op-connect' --fields credential --reveal)" > .env
-chmod 600 .env
+chmod 600 .env                         # .env is read by the docker daemon; 600 is fine
 
-# Option C — manual: copy 1password-credentials.json from your laptop via scp,
-# then `cp .env.example .env` and edit TS_AUTHKEY by hand.
+# Option C — manual: scp 1password-credentials.json from your laptop, then
+# `cp .env.example .env` and edit TS_AUTHKEY by hand. After scp:
+#   chmod 644 1password-credentials.json   (the container runs as a non-root
+#                                            UID and needs to read it)
+#   chmod 600 .env                          (read by docker daemon, not the
+#                                            container — locked-down is fine)
 ```
 
 ### 3. Generate Tailscale auth key (skip if you used `op` in step 2)

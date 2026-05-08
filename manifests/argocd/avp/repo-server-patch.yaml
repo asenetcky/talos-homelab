@@ -1,0 +1,65 @@
+# Strategic merge patch for the argocd-repo-server Deployment in `argocd` namespace.
+#
+# Adds:
+#   - volumes:        custom-tools (binary), cmp-plugin (config from ConfigMap)
+#   - initContainer:  download-tools — pulls the AVP binary at pod start
+#   - sidecar:        avp — runs the CMP server, mounts the bootstrap Secret
+#                     `argocd-vault-plugin-credentials` as env vars
+#
+# Apply with:
+#   kubectl -n argocd patch deploy argocd-repo-server \
+#     --patch-file manifests/argocd/avp/repo-server-patch.yaml
+#
+# The sidecar image must match the Argo CD version actually running. To bump:
+#   kubectl -n argocd get deploy argocd-repo-server \
+#     -o jsonpath='{.spec.template.spec.containers[0].image}'
+# and update the `avp` container's `image:` below.
+#
+# AVP version: bump by editing the wget URL in the init container. Releases:
+#   https://github.com/argoproj-labs/argocd-vault-plugin/releases
+spec:
+  template:
+    spec:
+      automountServiceAccountToken: true
+      volumes:
+        - name: custom-tools
+          emptyDir: {}
+        - name: cmp-plugin
+          configMap:
+            name: cmp-plugin
+      initContainers:
+        - name: download-tools
+          image: alpine:3.20
+          command: [sh, -c]
+          args:
+            - |
+              set -ex
+              wget -O /custom-tools/argocd-vault-plugin \
+                https://github.com/argoproj-labs/argocd-vault-plugin/releases/download/v1.18.0/argocd-vault-plugin_1.18.0_linux_amd64
+              chmod +x /custom-tools/argocd-vault-plugin
+          volumeMounts:
+            - mountPath: /custom-tools
+              name: custom-tools
+      containers:
+        - name: avp
+          image: quay.io/argoproj/argocd:v3.3.9
+          command: [/var/run/argocd/argocd-cmp-server]
+          envFrom:
+            - secretRef:
+                name: argocd-vault-plugin-credentials
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+          volumeMounts:
+            - mountPath: /var/run/argocd
+              name: var-files
+            - mountPath: /home/argocd/cmp-server/plugins
+              name: plugins
+            - mountPath: /tmp
+              name: tmp
+            - mountPath: /home/argocd/cmp-server/config/plugin.yaml
+              subPath: avp.yaml
+              name: cmp-plugin
+            - mountPath: /usr/local/bin/argocd-vault-plugin
+              subPath: argocd-vault-plugin
+              name: custom-tools

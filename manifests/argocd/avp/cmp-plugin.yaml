@@ -1,0 +1,38 @@
+---
+# argocd-vault-plugin (AVP) — ConfigManagementPlugin definition.
+#
+# This ConfigMap is mounted into the AVP sidecar at
+# /home/argocd/cmp-server/config/plugin.yaml and tells Argo CD how to invoke
+# the plugin:
+#   - discover: which repo paths the plugin should claim (any source containing
+#     AVP placeholder syntax `<path:...>` or the `avp.kubernetes.io/...` annotation)
+#   - generate: how to produce the rendered manifests for those paths
+#
+# Apps opt in by setting `spec.source.plugin.name: argocd-vault-plugin` on
+# their Argo CD Application.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cmp-plugin
+  namespace: argocd
+data:
+  avp.yaml: |
+    apiVersion: argoproj.io/v1alpha1
+    kind: ConfigManagementPlugin
+    metadata:
+      name: argocd-vault-plugin
+    spec:
+      allowConcurrency: true
+      discover:
+        find:
+          command:
+            - sh
+            - "-c"
+            - |
+              find . -name '*.yaml' -exec grep -l '<path\|avp.kubernetes.io' {} + 2>/dev/null | head -1
+      generate:
+        command:
+          - argocd-vault-plugin
+          - generate
+          - "."
+      lockRepo: false

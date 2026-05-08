@@ -30,7 +30,11 @@ services:
       - TS_STATE_DIR=/var/lib/tailscale
       - TS_USERSPACE=false
       - TS_HOSTNAME=op-connect
-      - TS_EXTRA_ARGS=--advertise-tags=tag:homelab
+      # Optional: advertise a tag for ACL filtering. The tag MUST be defined in
+      # the tailnet ACL (tagOwners) AND the auth key MUST be issued with permission
+      # to apply it, or tailscaled will refuse to register. Leave commented until
+      # both are in place.
+      # - TS_EXTRA_ARGS=--advertise-tags=tag:homelab
     volumes:
       - tailscale-op-connect-state:/var/lib/tailscale
       - /dev/net/tun:/dev/net/tun
