@@ -60,7 +60,7 @@ kind: Secret
 metadata:
   name: example
   annotations:
-    avp.kubernetes.io/path: "vaults/k8s-homelab/items/example-item"
+    avp.kubernetes.io/path: "vaults/k8s-secrets/items/example-item"
 type: Opaque
 stringData:
   KEY: <field-name>

@@ -25,7 +25,7 @@ Self-hosted 1Password Connect server — provides the HTTP API that argocd-vault
 
 1. 1Password.com → **Settings → Developer → Infrastructure Secrets**
 2. **Set up Secrets Automation** (or **Connect Servers** → **New**)
-3. Name it (e.g. `homelab-cluster`), scope to the vault you'll store cluster secrets in (e.g. `k8s-homelab`)
+3. Name it (e.g. `homelab-cluster`), scope to the vault you'll store cluster secrets in (this homelab uses `k8s-secrets`)
 4. Download `1password-credentials.json` — placed alongside this `docker-compose.yml`
 5. Generate an access token, **180-day expiry**, name it `argocd-vault-plugin-YYYY-MM-DD`. Copy the token string immediately (shown once). Stash in 1Password — this is what goes into the `argocd-vault-plugin-credentials` Secret in the cluster, not into Connect itself.
 

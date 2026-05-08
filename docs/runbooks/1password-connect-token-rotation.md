@@ -21,7 +21,7 @@ argocd-vault-plugin runs as a sidecar in the `argocd-repo-server` pod and uses a
 - **Namespace:** `argocd`
 - **Field:** `OP_CONNECT_TOKEN`
 
-The token is scoped to a single Connect server in 1Password, with read access to the `k8s-homelab` vault.
+The token is scoped to a single Connect server in 1Password, with read access to the `k8s-secrets` vault.
 
 If the token expires or is revoked without rotation, AVP can no longer fetch secrets and any Argo CD Application using AVP will fail to sync. The cluster keeps running on already-applied Secrets — no immediate outage — but new syncs and changes to AVP-managed Secrets will fail until rotation completes.
 
@@ -40,7 +40,7 @@ If the token expires or is revoked without rotation, AVP can no longer fetch sec
 3. Find the existing Connect server (e.g. `homelab-cluster`)
 4. **Issue new token** with these settings:
     - **Name:** `argocd-vault-plugin-YYYY-MM-DD` (date-stamp the token)
-    - **Vaults:** same as the old token (e.g. `k8s-homelab`)
+    - **Vaults:** same as the old token (e.g. `k8s-secrets`)
     - **Permissions:** read-only (or whatever the old token had — match exactly)
     - **Expires in:** 180 days
 5. **Copy the token string immediately.** It is shown once.
