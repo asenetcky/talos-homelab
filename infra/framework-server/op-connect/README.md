@@ -34,26 +34,24 @@ Self-hosted 1Password Connect server — provides the HTTP API that argocd-vault
 
 ### 2. Stage files on the Framework server
 
+The repo is cloned at `~/repos/talos-homelab/` on the Framework server (per-machine convention — all repos under `~/repos/`). Operate the stack in-place from there:
+
 ```bash
 ssh <user>@<framework-server>
-sudo mkdir -p /srv/stacks/op-connect
-sudo chown $(whoami):$(whoami) /srv/stacks/op-connect
-cd /srv/stacks/op-connect
+mkdir -p ~/repos
+cd ~/repos
+git clone https://github.com/asenetcky/talos-homelab.git   # if not already cloned
+cd ~/repos/talos-homelab/infra/framework-server/op-connect
 
-# Option A — checkout from this repo (preferred):
-git clone <repo-url> /tmp/talos-homelab
-cp /tmp/talos-homelab/infra/framework-server/op-connect/{docker-compose.yml,.env.example,.gitignore} .
-rm -rf /tmp/talos-homelab
-
-# Option B — `op` CLI authed on the host (see infra/framework-server/README.md
+# Option A — `op` CLI authed on the host (see infra/framework-server/README.md
 # for service account setup); credentials and TS_AUTHKEY come straight from
 # 1Password without copy/paste:
-op document get "homelab/op-connect-credentials" --output 1password-credentials.json
+op document get "k8s-secrets/op-connect-credentials" --output 1password-credentials.json
 chmod 644 1password-credentials.json   # must be readable by the container's opuser UID
-echo "TS_AUTHKEY=$(op item get 'homelab/ts-authkey-op-connect' --fields credential --reveal)" > .env
+echo "TS_AUTHKEY=$(op item get 'k8s-secrets/ts-authkey-op-connect' --fields credential --reveal)" > .env
 chmod 600 .env                         # .env is read by the docker daemon; 600 is fine
 
-# Option C — manual: scp 1password-credentials.json from your laptop, then
+# Option B — manual: scp 1password-credentials.json from your laptop, then
 # `cp .env.example .env` and edit TS_AUTHKEY by hand. After scp:
 #   chmod 644 1password-credentials.json   (the container runs as a non-root
 #                                            UID and needs to read it)
@@ -134,7 +132,7 @@ Then continue with the AVP sidecar patch on `argocd-repo-server` (separate task)
 ### Update images
 
 ```bash
-cd /srv/stacks/op-connect
+cd ~/repos/talos-homelab/infra/framework-server/op-connect
 docker compose pull
 docker compose up -d
 ```
@@ -166,7 +164,7 @@ The `op-connect-data` volume is rebuildable from 1Password.com (just slower). Th
 
 | File | Where it lives | Backup target |
 | --- | --- | --- |
-| `1password-credentials.json` | `/srv/stacks/op-connect/` on Framework server | rsync nightly to Unraid NFS share → existing rclone → Drive leg picks it up; **also** stash a copy as a document in 1Password vault |
+| `1password-credentials.json` | `~/repos/talos-homelab/infra/framework-server/op-connect/` on Framework server (gitignored — never committed) | rsync nightly to Unraid NFS share → existing rclone → Drive leg picks it up; **also** stash a copy as a document in 1Password vault |
 | Connect access token | 1Password vault | Already covered (1Password.com is the source of truth) |
 
 If you lose `1password-credentials.json` AND don't have a copy: re-create the Connect server in 1Password.com, download fresh creds, redeploy. Vault data itself is safe.

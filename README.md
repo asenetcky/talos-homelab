@@ -1,8 +1,8 @@
 # 🏡 Talos Homelab — GitOps on Bare Metal
 
-A three-node, bare-metal Kubernetes homelab built on **Talos Linux**, fronted by a **Tailscale** mesh, and reconciled from this repo via **Argo CD**. Zero services exposed to the public internet; everything is identity-gated behind a private tailnet.
+A three-node, bare-metal Kubernetes homelab built on **Talos Linux**, fronted by a **Tailscale** mesh, and reconciled from this repo via **Argo CD**. Cluster Secrets are rendered at sync time from a self-hosted **1Password Connect** instance via **argocd-vault-plugin** — so manifests in git are placeholders, never plaintext. Zero services exposed to the public internet; everything is identity-gated behind a private tailnet.
 
-This repository is the single source of truth for the cluster's workload state. If the cluster were wiped tomorrow, this repo + a small set of out-of-band secrets (Talos machine configs, Tailscale OAuth client, Beszel hub key) is enough to rebuild it.
+This repository is the single source of truth for the cluster's workload + Secret-reference state. If the cluster were wiped tomorrow, this repo + a small bootstrap kit (Talos machine configs, Tailscale OAuth client, 1Password Connect credentials + access token) is enough to rebuild it.
 
 ---
 
@@ -14,7 +14,8 @@ This repository is the single source of truth for the cluster's workload state. 
 - **GitOps reconciliation with App-of-Apps** — Argo CD watches `apps/`, each entry points at `manifests/`, the cluster state matches what's in `main`.
 - **Pragmatic architectural decisions** — choosing where Kubernetes adds value vs. where it doesn't. The NAS still runs the data-adjacent services because porting them would be churn for no benefit. (See [Key Decisions](#-key-decisions).)
 - **Disciplined image hygiene** — every container image is pinned to a `sha256` digest, not a moving tag.
-- **Honest milestones** — versioned via annotated git tags (`v0.3.0`, `v0.3.1`) at every cluster-capability checkpoint.
+- **Secrets pipeline that never touches git** — 1Password Connect on adjacent infrastructure + AVP CMP sidecar in `argocd-repo-server`. Cluster manifests reference vault items via `<path:vaults/<vault>/items/<item>#<field>>`; values are fetched and substituted at sync time.
+- **Honest milestones** — versioned via annotated git tags (`v0.3.0`, `v0.3.1`, `v0.4.0`) at every cluster-capability checkpoint.
 
 ---
 
@@ -49,8 +50,16 @@ flowchart LR
         Backups[(rclone → Google Drive)]
     end
 
+    subgraph FW[Framework Server — Fedora]
+        direction TB
+        AI[Ollama + OpenWebUI<br/>local AI stack]
+        Connect[1Password Connect<br/>op-connect]
+    end
+
+    OnePassword[(1Password vault<br/>k8s-secrets)] --> Connect
     Repo[(asenetcky/talos-homelab)] --> ARGO
     ARGO --> APPS
+    ARGO -.->|AVP sidecar fetches Secrets| Connect
     Me <-->|tailnet only| TSOP
     TSOP --> APPS
     APPS --> GoLink
@@ -126,9 +135,28 @@ The principle: **"everything that benefits from K8s on K8s."** The cluster is wh
 
 Every container image is pinned to a `sha256` digest with a comment recording when it was pulled from `:latest`. Tags lie. Digests don't.
 
+### Secrets management
+
+| Considered | Chosen | Why |
+|------------|--------|-----|
+| SOPS via Argo CD plugin (one age key shared with talhelper), sealed-secrets (per-cluster RSA controller key), External Secrets Operator + 1Password backend, **argocd-vault-plugin (AVP) + 1Password Connect** | **AVP + 1Password Connect** | 1Password is already the source of truth for the rest of the operator's life; consolidating cluster Secrets there avoids a second key-management discipline. AVP is backend-agnostic at the placeholder level — swappable later without rewriting manifests. Bootstrap kit (`1password-credentials.json` + access token) is the only secret material outside the vault, documented in the disaster-recovery runbook. |
+
+The Connect server runs on the **Framework server** (Fedora) rather than in-cluster, deliberately: a secret backend that lives inside the cluster it bootstraps creates a chicken-and-egg during disaster recovery. Adjacent-but-not-clustered keeps recovery linear.
+
+Cluster manifests reference vault items with placeholders that AVP substitutes at sync time:
+
+```yaml
+stringData:
+  KEY: <path:vaults/k8s-secrets/items/beszel-agent-key#password>
+```
+
+The git copy stays as a placeholder; the rendered Secret in the cluster has the real value. See [`bootstrap/argocd-vault-plugin/README.md`](bootstrap/argocd-vault-plugin/README.md) for the install + smoke-test pattern.
+
 ---
 
 ## 📦 What's Deployed
+
+### In the cluster
 
 | App | Purpose | Tailnet hostname |
 |-----|---------|------------------|
@@ -137,7 +165,15 @@ Every container image is pinned to a `sha256` digest with a comment recording wh
 | **Beszel hub** | Lightweight host metrics dashboard ([henrygd/beszel](https://github.com/henrygd/beszel)) | `beszel` |
 | **Beszel agent** | DaemonSet — one per node, reports to the hub | (host-network on each node IP, port `45876`) |
 
-Plus the cluster-internal infrastructure: the **Tailscale Kubernetes Operator** (handles all tailnet ingress) and the **Rancher Local Path Provisioner** (patched for Talos so PVCs land at `/var/local-path-provisioner` instead of the read-only `/opt`).
+Plus cluster-internal infrastructure: the **Tailscale Kubernetes Operator** (handles all tailnet ingress), the **Rancher Local Path Provisioner** (patched for Talos so PVCs land at `/var/local-path-provisioner` instead of the read-only `/opt`), and the **argocd-vault-plugin sidecar** on `argocd-repo-server` (renders Secret placeholders at sync time).
+
+### Adjacent infrastructure
+
+Things on other hosts that the cluster integrates with. Compose definitions live in [`infra/`](infra/).
+
+| Service | Host | Purpose | Exposure |
+|---------|------|---------|----------|
+| **1Password Connect** (`op-connect`) | Framework server (Fedora) | Secret backend AVP queries at sync time | Tailnet (MagicDNS `op-connect`) + LAN port `8080` |
 
 ---
 
@@ -158,29 +194,42 @@ The offsite leg leans on an existing `rclone`-on-Unraid → Google Drive cron. N
 
 ## 📂 Repository Layout
 
-App-of-Apps pattern. Argo CD's `root-app` watches `apps/`, each Application points at the corresponding directory under `manifests/`.
+App-of-Apps pattern. Argo CD's `root-app` watches `apps/`, each Application points at the corresponding directory under `manifests/`. Imperatively-applied bootstrap material (Argo CD itself, the AVP install) lives in `bootstrap/` outside the GitOps reconciliation loop. Adjacent infrastructure (compose stacks on other hosts) lives in `infra/`. Operational runbooks live in `docs/`.
 
 ```text
 .
-├── apps/                              # Argo CD Application definitions
-│   ├── argocd-app.yaml                # Argo CD's tailnet-exposed Service
-│   ├── beszel-agent-app.yaml          # Beszel agents (DaemonSet, all nodes)
-│   ├── beszel-app.yaml                # Beszel monitoring hub
-│   ├── golink-app.yaml                # Tailnet URL shortener
-│   └── storage-app.yaml               # Rancher local-path-provisioner (patched)
-├── manifests/                         # Kubernetes resources
+├── apps/                                  # Argo CD Application definitions
+│   ├── argocd-app.yaml                    # Argo CD's tailnet-exposed Service
+│   ├── beszel-agent-app.yaml              # Beszel agents (DaemonSet, all nodes)
+│   ├── beszel-app.yaml                    # Beszel monitoring hub
+│   ├── golink-app.yaml                    # Tailnet URL shortener
+│   └── storage-app.yaml                   # Rancher local-path-provisioner (patched)
+├── manifests/                             # Kubernetes resources, GitOps-reconciled
 │   ├── argocd/
-│   │   └── tailscale-service.yaml     # Exposes Argo CD UI to the tailnet
+│   │   └── tailscale-service.yaml         # Exposes Argo CD UI to the tailnet
 │   ├── beszel/
-│   │   └── beszel.yaml                # Hub: Namespace, PVC, Deployment, LB Service
+│   │   └── beszel.yaml                    # Hub: Namespace, PVC, Deployment, LB Service
 │   ├── beszel-agent/
-│   │   └── beszel-agent.yaml          # Per-node DaemonSet + Secret with hub pubkey
+│   │   └── beszel-agent.yaml              # Per-node DaemonSet + AVP-rendered Secret
 │   ├── golink/
-│   │   └── golink.yaml                # Namespace, PVC, Deployment, LB Service
+│   │   └── golink.yaml                    # Namespace, PVC, Deployment, LB Service
 │   └── storage/
-│       ├── kustomization.yaml         # Pulls upstream Rancher YAML
-│       └── patch-talos-var.yaml       # Routes provisioner to /var (Talos-friendly)
-├── root.yaml                          # Single bootstrap App-of-Apps definition
+│       ├── kustomization.yaml             # Pulls upstream Rancher YAML
+│       └── patch-talos-var.yaml           # Routes provisioner to /var (Talos-friendly)
+├── bootstrap/                             # Imperatively applied, NOT GitOps-managed
+│   └── argocd-vault-plugin/               # AVP CMP install (ConfigMap + repo-server patch)
+│       ├── cmp-plugin.yaml
+│       ├── repo-server-patch.yaml
+│       └── README.md
+├── infra/                                 # Adjacent infra on other hosts
+│   └── framework-server/                  # Compose stacks on the Framework server (Fedora)
+│       ├── op-connect/                    # 1Password Connect — AVP backend
+│       └── README.md                      # Tailscale sidecar pattern, op CLI integration
+├── docs/                                  # Runbooks + operational docs
+│   └── runbooks/
+│       ├── 1password-connect-token-rotation.md   # Every 180 days
+│       └── disaster-recovery.md                  # Single-node loss → smoking crater scenarios
+├── root.yaml                              # Single bootstrap App-of-Apps definition
 └── README.md
 ```
 
@@ -188,7 +237,7 @@ App-of-Apps pattern. Argo CD's `root-app` watches `apps/`, each Application poin
 
 ## 🚀 Bootstrap (Future Me, Read This)
 
-These are the steps to rebuild the cluster from cold metal. They assume Talos is already installed on each node and `talosctl` + `kubectl` work against the cluster.
+These are the steps to rebuild the cluster from cold metal. They assume Talos is already installed on each node and `talosctl` + `kubectl` work against the cluster. For full disaster-recovery scenarios (single-node loss, etcd corruption, total cluster wipe), see [`docs/runbooks/disaster-recovery.md`](docs/runbooks/disaster-recovery.md).
 
 ### 1. Pre-create namespaces with the privileged PSA label
 
@@ -240,21 +289,58 @@ echo
 2. Log in as `admin` with the password above.
 3. **Settings → Repositories → Connect Repo** — connect this repo using a GitHub PAT (or SSH key).
 
-### 5. Apply the root App-of-Apps
+### 5. Stand up the secrets pipeline (1Password Connect + AVP)
+
+Before the root-app syncs, anything that references a `<path:...>` placeholder needs Connect reachable and AVP installed. Order:
+
+1. **1Password Connect on the Framework server** — see [`infra/framework-server/op-connect/README.md`](infra/framework-server/op-connect/README.md). Bootstrap requires `1password-credentials.json` (downloaded from 1Password.com when the Connect server was created) + a fresh access token. Verify `curl http://<framework-server-lan-ip>:8080/heartbeat` returns `200` before continuing.
+
+2. **Cluster bootstrap Secret** with the Connect host + token:
+
+    ```bash
+    kubectl create namespace argocd 2>/dev/null || true
+    kubectl -n argocd apply -f - <<EOF
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: argocd-vault-plugin-credentials
+      namespace: argocd
+    type: Opaque
+    stringData:
+      AVP_TYPE: "1passwordconnect"
+      OP_CONNECT_HOST: "http://<framework-server-lan-ip>:8080"
+      OP_CONNECT_TOKEN: "<paste 180d access token>"
+    EOF
+    ```
+
+    > **DNS gotcha:** cluster pods can't resolve tailnet `*.ts.net` hostnames (CoreDNS has no MagicDNS knowledge). Use the Framework server's LAN IP for `OP_CONNECT_HOST`, not `op-connect.<tailnet>.ts.net`. Logged as an Open Question in the project journal.
+
+3. **Install AVP** as a CMP sidecar on `argocd-repo-server`:
+
+    ```bash
+    kubectl -n argocd apply -f bootstrap/argocd-vault-plugin/cmp-plugin.yaml
+    kubectl -n argocd patch deploy argocd-repo-server \
+        --patch-file bootstrap/argocd-vault-plugin/repo-server-patch.yaml
+    kubectl -n argocd rollout status deploy/argocd-repo-server
+    ```
+
+    The sidecar should come up clean — `kubectl -n argocd logs deploy/argocd-repo-server -c avp --tail=50` shows it loaded the plugin config. See [`bootstrap/argocd-vault-plugin/README.md`](bootstrap/argocd-vault-plugin/README.md) for full install + smoke-test details.
+
+### 6. Apply the root App-of-Apps
 
 ```bash
 kubectl apply -f root.yaml
 ```
 
-Argo CD will pick up everything in `apps/`, each of those Applications will sync the corresponding `manifests/` directory, and the cluster state will reconcile from this repo.
+Argo CD picks up everything in `apps/`, each Application syncs the corresponding `manifests/` directory, AVP renders any `<path:...>` placeholders against 1Password Connect, and the cluster state reconciles from this repo + the vault.
 
-### 6. Beszel-specific finishing touch
+### 7. Beszel-specific finishing touch
 
-The agent DaemonSet ships with a placeholder for the hub's public SSH key in `manifests/beszel-agent/beszel-agent.yaml`. After the hub is up:
+The agent DaemonSet's Secret references the hub's public SSH key via an AVP placeholder pointing at the `beszel-agent-key` item in the `k8s-secrets` vault. After the hub is up:
 
 1. In the Beszel UI, click **Add System** to view the hub's public key.
-2. Replace the placeholder in the Secret with the real key.
-3. Commit and push — Argo CD will roll the DaemonSet.
+2. Update the `beszel-agent-key` item's `password` field in 1Password with the displayed key.
+3. Force an Argo refresh: `kubectl -n argocd annotate application beszel-agent argocd.argoproj.io/refresh=hard --overwrite`. AVP re-renders, the Secret updates, agents re-authenticate.
 4. In the Beszel UI, add each cluster node by its INTERNAL-IP (`kubectl get nodes -o wide`) on port `45876`.
 
 ---
@@ -265,12 +351,13 @@ This is a **public** repository. Anything sensitive lives elsewhere by design. I
 
 | Secret | Where it lives |
 |--------|----------------|
+| Cluster Secrets that workloads consume | 1Password vault `k8s-secrets`. Manifests reference items via `<path:vaults/k8s-secrets/items/<item>#<field>>` placeholders; AVP fetches and substitutes at sync time. |
 | Talos machine configs (`controlplane.yaml`, `worker.yaml`) | 1Password. Migration to `talhelper` + SOPS in this repo is a planned follow-up. |
 | Tailscale OAuth client (operator install creds) | Tailscale admin console; provided to the operator at install time. |
 | Tailscale auth keys for ad-hoc nodes | Tailscale admin console. |
-| Beszel hub's SSH keypair | The hub manages its own keypair; the public side gets pasted into the agent Secret. The private side never leaves the hub PVC. |
+| 1Password Connect bootstrap kit (`1password-credentials.json` + access token) | Creds JSON: on the Framework server at `~/repos/talos-homelab/infra/framework-server/op-connect/` (gitignored), plus a planned mirror in 1Password. Access token: 1Password vault `k8s-secrets`. Token rotation runbook: [`docs/runbooks/1password-connect-token-rotation.md`](docs/runbooks/1password-connect-token-rotation.md). |
+| Beszel hub's SSH keypair | The hub manages its own keypair; the public side is stashed in 1Password as `beszel-agent-key`, referenced by the agent DaemonSet's Secret via AVP placeholder. The private side never leaves the hub PVC. |
 | Argo CD initial admin password | Generated in-cluster, retrieved via `kubectl` at bootstrap, rotated thereafter. |
-| Future SOPS / sealed-secrets master key | Will live in 1Password (primary) + an encrypted offsite copy on Unraid. Never in git. |
 
 ---
 
@@ -282,8 +369,9 @@ Annotated git tags mark cluster-capability milestones. `git describe` gives a cl
 |-----|-----------|
 | `v0.3.0` | Beszel monitoring hub online — first observability service |
 | `v0.3.1` | Beszel agents on every cluster node via DaemonSet |
+| `v0.4.0` | End-to-end secrets pipeline — 1Password Connect + AVP rendering Secrets at sync time |
 
-The minor version maps to the project milestone (`v0` cluster up, `v1` tailnet integration, `v2` GitOps, `v3` core services). Patches accumulate within a milestone; bumping the minor signals a phase change.
+The minor version maps to the project milestone (`v0` cluster up, `v1` tailnet integration, `v2` GitOps, `v3` core services, `v4` secrets pipeline). Patches accumulate within a milestone; bumping the minor signals a phase change.
 
 ---
 

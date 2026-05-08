@@ -22,7 +22,7 @@ infra/framework-server/
     └── README.md
 ```
 
-On-host convention: stacks live under `/srv/stacks/<stack-name>/` (matches Fedora's `/srv/` for site-specific data). The repo `infra/framework-server/<stack>/` directory is `git clone`d to that location.
+On-host convention: the talos-homelab repo is cloned to `~/repos/talos-homelab/` on the Framework server (matches the user's per-machine convention — every repo lives under `~/repos/<project>/`). Stacks are operated in-place from `~/repos/talos-homelab/infra/framework-server/<stack>/` — the same directory that's committed to the repo. `git pull && docker compose up -d` is the day-2 update path.
 
 ## Deployed
 
@@ -87,7 +87,7 @@ volumes:
 
 - **MagicDNS** must be enabled on the tailnet for `<hostname>` resolution to work. (It is, by default.)
 - **Auth keys** — generate at `https://login.tailscale.com/admin/settings/keys`. For container infra, **reusable + ephemeral** with a tag (e.g. `tag:homelab`) is the typical choice; one-shot keys are fine but require re-auth if the state volume is wiped. Ephemeral nodes auto-prune from the tailnet when the container is destroyed.
-- **State volume is critical** — `/var/lib/tailscale` holds the node identity. Wipe it, and the container re-registers as a new node, dropping any ACL bindings tied to the old node ID. Back it up with the rest of `/srv/stacks/<stack>/`.
+- **State volume is critical** — `/var/lib/tailscale` holds the node identity. Wipe it, and the container re-registers as a new node, dropping any ACL bindings tied to the old node ID. Back it up with the rest of `~/repos/talos-homelab/infra/framework-server/<stack>/`.
 - **Multi-container exposure** — only one workload container can `network_mode: service:` a given sidecar. If multiple containers need tailnet exposure on different hostnames, run multiple sidecars.
 - **LAN exposure simultaneously** — add `ports: ["<host>:<container>"]` to the *sidecar* (not the workload). The sidecar shares its namespace with the workload, so traffic on the host port reaches the workload.
 
@@ -120,7 +120,7 @@ The Framework server has the `op` CLI available, which lets bootstrap and operat
 **Pull a credentials file into a stack directory:**
 
 ```bash
-cd /srv/stacks/op-connect
+cd ~/repos/talos-homelab/infra/framework-server/op-connect
 op document get "homelab/op-connect-credentials" --output 1password-credentials.json
 chmod 600 1password-credentials.json
 ```
@@ -129,8 +129,8 @@ chmod 600 1password-credentials.json
 
 ```bash
 echo "TS_AUTHKEY=$(op item get 'homelab/ts-authkey-op-connect' --fields credential --reveal)" \
-    > /srv/stacks/op-connect/.env
-chmod 600 /srv/stacks/op-connect/.env
+    > ~/repos/talos-homelab/infra/framework-server/op-connect/.env
+chmod 600 ~/repos/talos-homelab/infra/framework-server/op-connect/.env
 ```
 
 **Apply the cluster bootstrap Secret without exposing the token in shell history:**

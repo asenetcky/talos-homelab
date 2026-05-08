@@ -48,7 +48,7 @@ The table you grab in a panic. Keep this current.
 | Cluster manifests | GitHub: `asenetcky/talos-homelab` | Local clone on dev machine | — |
 | Talos machine configs (`controlplane.yaml`, `worker.yaml`, `talosconfig`) | 1Password vault | TODO: also in `talhelper`+SOPS in repo | — |
 | `kubeconfig` | 1Password vault | Local `~/.kube/config` | — |
-| 1Password Connect `1password-credentials.json` | Framework server: `/srv/stacks/op-connect/` (compose: `infra/framework-server/op-connect/`) | TODO: copy as document in 1Password vault | TODO: rsync → Unraid → existing rclone leg → Drive |
+| 1Password Connect `1password-credentials.json` | Framework server: `~/repos/talos-homelab/infra/framework-server/op-connect/` (gitignored — never committed) | TODO: copy as document in 1Password vault | TODO: rsync → Unraid → existing rclone leg → Drive |
 | 1Password Connect access token | 1Password vault | — | — |
 | AVP bootstrap Secret (`argocd-vault-plugin-credentials`) | Manually applied at bootstrap (kubectl) | 1Password vault stores token | — |
 | etcd snapshots | TODO: Unraid NFS export | rclone → Drive | Drive |
@@ -176,11 +176,16 @@ The big one. All three nodes lost or being rebuilt. Roughly 2–4 hours.
     kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
     ```
 
-2. Apply the AVP sidecar patch to `argocd-repo-server`:
+2. Install AVP — CMP plugin ConfigMap + sidecar patch on `argocd-repo-server`:
 
     ```bash
-    kubectl -n argocd apply -f docs/argocd/avp-sidecar-patch.yaml   # TODO: file to be added when AVP is set up
+    kubectl -n argocd apply -f bootstrap/argocd-vault-plugin/cmp-plugin.yaml
+    kubectl -n argocd patch deploy argocd-repo-server \
+        --patch-file bootstrap/argocd-vault-plugin/repo-server-patch.yaml
+    kubectl -n argocd rollout status deploy/argocd-repo-server
     ```
+
+    See [`bootstrap/argocd-vault-plugin/README.md`](../../bootstrap/argocd-vault-plugin/README.md) for full details and verification.
 
 3. Apply the root-app:
 
@@ -301,7 +306,7 @@ AVP can't render manifests during sync. **Already-applied Secrets stay in place*
 
     ```bash
     ssh <user>@<framework-server>
-    cd /srv/stacks/op-connect
+    cd ~/repos/talos-homelab/infra/framework-server/op-connect
     docker compose ps
     docker compose logs --tail=100
     ```
@@ -322,7 +327,7 @@ Worst case: `1password-credentials.json` gone from the Framework server AND all 
 
 1. Sign in to 1Password.com. Vault data is intact.
 2. Re-create the Connect server in **Settings → Developer → Infrastructure Secrets**.
-3. Download the new `1password-credentials.json`, place at `/srv/stacks/op-connect/` on the Framework server.
+3. Download the new `1password-credentials.json`, place at `~/repos/talos-homelab/infra/framework-server/op-connect/` on the Framework server.
 4. Generate a fresh access token (180-day expiry).
 5. Bring Connect back up via `docker compose up -d`.
 6. Reapply the cluster bootstrap Secret per [B.3](#b3--restore-secrets-backbone) with the new token.

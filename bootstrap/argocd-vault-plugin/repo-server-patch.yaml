@@ -8,7 +8,7 @@
 #
 # Apply with:
 #   kubectl -n argocd patch deploy argocd-repo-server \
-#     --patch-file manifests/argocd/avp/repo-server-patch.yaml
+#     --patch-file bootstrap/argocd-vault-plugin/repo-server-patch.yaml
 #
 # The sidecar image must match the Argo CD version actually running. To bump:
 #   kubectl -n argocd get deploy argocd-repo-server \
