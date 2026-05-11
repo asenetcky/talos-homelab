@@ -6,6 +6,7 @@ ignore: |
   .opencode/
   .pi/
   openspec/changes/*/specs/
+  manifests/
 rules:
   line-length:
     max: 200

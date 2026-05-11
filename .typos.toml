@@ -1,0 +1,3 @@
+[default.extend-identifiers]
+# RTO = Recovery Time Objective (industry-standard DR acronym, not a typo of "TO")
+RTO = "RTO"
