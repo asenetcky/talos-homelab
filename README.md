@@ -192,6 +192,32 @@ The offsite leg leans on an existing `rclone`-on-Unraid → Google Drive cron. N
 
 ---
 
+## 🤖 Continuous Integration
+
+Every pull request runs three workflows under `.github/workflows/`. The pipeline is read-only — it lints and validates, it does not deploy. Deployment is Argo CD's job once a PR lands on `main`.
+
+| Workflow | Job | What it checks |
+|----------|-----|----------------|
+| `ci.yml` | YAML lint | `yamllint`, all `*.yaml` outside ignored dirs |
+| `ci.yml` | Action lint | `actionlint`, workflows themselves |
+| `ci.yml` | Kubeconform | K8s schema validation incl. CRDs (Argo `Application` via `datreeio/CRDs-catalog`); `manifests/storage/` validated post-`kustomize build` |
+| `ci.yml` | OpenSpec validate | `openspec validate --all --strict` against `openspec/changes/` and `openspec/specs/` |
+| `ci.yml` | Markdown lint | `markdownlint-cli2`, all repo markdown |
+| `ci.yml` | Typos | `crate-ci/typos`, prose typo catcher |
+| `security.yml` | Gitleaks | Secret scan; AVP placeholders allowlisted in `.gitleaks.toml`. Also runs weekly on schedule. |
+| `pr-title.yml` | Semantic PR title | Enforces Conventional Commits (`feat:`, `fix:`, `docs:`, `ci:`, etc.) |
+
+Dependabot (`.github/dependabot.yml`) opens grouped weekly PRs for `github-actions` version bumps. Kubernetes manifest image tags are NOT auto-bumped — Dependabot's `docker` ecosystem only scans Dockerfiles. Renovate would cover manifest image tags if/when that becomes worth the operational cost.
+
+Repo-specific gotchas baked into the CI config:
+
+- AVP placeholders (`<path:vaults/k8s-secrets/items/X#field>`) are allowlisted in gitleaks so they don't false-positive as leaked secrets.
+- `manifests/storage/` is Kustomize — validated by piping `kustomize build` through kubeconform rather than direct file scan.
+- `bootstrap/argocd-vault-plugin/repo-server-patch.yaml` is a strategic merge patch fragment (no `kind:` key) and is excluded from kubeconform.
+- yamllint's `indent-sequences: whatever` accepts both K8s compact-sequence style and indented sequences (repo manifests mix both).
+
+---
+
 ## 📂 Repository Layout
 
 App-of-Apps pattern. Argo CD's `root-app` watches `apps/`, each Application points at the corresponding directory under `manifests/`. Imperatively-applied bootstrap material (Argo CD itself, the AVP install) lives in `bootstrap/` outside the GitOps reconciliation loop. Adjacent infrastructure (compose stacks on other hosts) lives in `infra/`. Operational runbooks live in `docs/`.
@@ -229,6 +255,14 @@ App-of-Apps pattern. Argo CD's `root-app` watches `apps/`, each Application poin
 │   └── runbooks/
 │       ├── 1password-connect-token-rotation.md   # Every 180 days
 │       └── disaster-recovery.md                  # Single-node loss → smoking crater scenarios
+├── .github/                               # CI/CD + repo hygiene
+│   ├── workflows/
+│   │   ├── ci.yml                         # 6 parallel jobs: yamllint, actionlint, kubeconform, openspec, markdown, typos
+│   │   ├── security.yml                   # Gitleaks (PR + weekly cron); AVP placeholders allowlisted
+│   │   └── pr-title.yml                   # Conventional Commits gate
+│   ├── dependabot.yml                     # Weekly github-actions version bumps, grouped
+│   ├── CODEOWNERS
+│   └── pull_request_template.md
 ├── root.yaml                              # Single bootstrap App-of-Apps definition
 └── README.md
 ```
@@ -370,8 +404,10 @@ Annotated git tags mark cluster-capability milestones. `git describe` gives a cl
 | `v0.3.0` | Beszel monitoring hub online — first observability service |
 | `v0.3.1` | Beszel agents on every cluster node via DaemonSet |
 | `v0.4.0` | End-to-end secrets pipeline — 1Password Connect + AVP rendering Secrets at sync time |
+| `v0.4.1` | OpenSpec adopted for agentic development workflow |
+| `v0.5.0` | CI/CD foundation — GitHub Actions (lint, validate, secret scan), Dependabot for workflow versions |
 
-The minor version maps to the project milestone (`v0` cluster up, `v1` tailnet integration, `v2` GitOps, `v3` core services, `v4` secrets pipeline). Patches accumulate within a milestone; bumping the minor signals a phase change.
+The minor version maps to the project milestone (`v0` cluster up, `v1` tailnet integration, `v2` GitOps, `v3` core services, `v4` secrets pipeline, `v5` CI/CD foundation). Patches accumulate within a milestone; bumping the minor signals a phase change.
 
 ---
 

@@ -1,0 +1,120 @@
+---
+name: CI
+
+on:
+  pull_request:
+    branches: ["**"]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  yamllint:
+    name: YAML lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install yamllint==1.35.1
+      - run: yamllint -c .yamllint.yml .
+
+  actionlint:
+    name: Action lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and run actionlint
+        run: |
+          bash <(curl -s https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          ./actionlint -color
+
+  kubeconform:
+    name: Kubeconform
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install kubeconform v0.6.7
+        run: |
+          curl -sLo kubeconform.tar.gz \
+            https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
+          tar xzf kubeconform.tar.gz kubeconform
+          chmod +x kubeconform
+
+      - name: Install kustomize
+        run: |
+          curl -sLO https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh
+          bash install_kustomize.sh
+          chmod +x kustomize
+
+      - name: Validate plain manifests (apps, manifests, bootstrap)
+        run: |
+          # TODO: remove skip after add-cluster-backups change merges and <UNRAID_HOST> placeholder is replaced.
+          find apps manifests bootstrap -name '*.yaml' \
+            -not -path 'manifests/storage/*' \
+            -not -path 'manifests/golink/golink.yaml' \
+            -not -path 'bootstrap/argocd-vault-plugin/repo-server-patch.yaml' \
+            -print0 \
+          | xargs -0 ./kubeconform \
+              -strict \
+              -ignore-missing-schemas \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+              -summary
+
+      - name: Validate root.yaml
+        run: |
+          ./kubeconform \
+            -strict \
+            -ignore-missing-schemas \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            -summary \
+            root.yaml
+
+      - name: Validate Kustomize manifests/storage
+        run: |
+          ./kustomize build manifests/storage \
+          | ./kubeconform \
+              -strict \
+              -ignore-missing-schemas \
+              -schema-location default \
+              -summary
+
+  openspec-validate:
+    name: OpenSpec validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm install -g @fission-ai/openspec@1.3.1
+      - run: openspec validate --all --strict --no-interactive
+
+  markdownlint:
+    name: Markdown lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DavidAnson/markdownlint-cli2-action@v16
+        with:
+          globs: |
+            **/*.md
+            !.claude/**
+            !.gemini/**
+            !.opencode/**
+            !.pi/**
+          config: ".markdownlint.json"
+
+  typos:
+    name: Typos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: crate-ci/typos@v1
