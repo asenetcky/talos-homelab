@@ -1,5 +1,0 @@
-[default.extend-words]
-talos = "talos"
-restic = "restic"
-golink = "golink"
-beszel = "beszel"
