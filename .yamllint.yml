@@ -6,7 +6,6 @@ ignore: |
   .opencode/
   .pi/
   openspec/changes/*/specs/
-  manifests/
 rules:
   line-length:
     max: 200
@@ -18,6 +17,8 @@ rules:
   document-start: disable
   indentation:
     spaces: 2
-    indent-sequences: consistent
+    # 'whatever' allows both K8s compact-sequence style (- at parent column)
+    # and indented-sequence style — repo manifests mix both.
+    indent-sequences: whatever
   braces:
     max-spaces-inside: 1
