@@ -1,0 +1,15 @@
+title = "talos-homelab gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow AVP placeholders and known fixtures"
+regexes = [
+  '''<path:vaults/[^>]+>''',
+]
+paths = [
+  '''^openspec/changes/.*/proposal\.md$''',
+  '''^docs/runbooks/.*\.md$''',
+  '''^README\.md$''',
+]
