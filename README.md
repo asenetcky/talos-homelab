@@ -404,8 +404,10 @@ Annotated git tags mark cluster-capability milestones. `git describe` gives a cl
 | `v0.3.0` | Beszel monitoring hub online — first observability service |
 | `v0.3.1` | Beszel agents on every cluster node via DaemonSet |
 | `v0.4.0` | End-to-end secrets pipeline — 1Password Connect + AVP rendering Secrets at sync time |
+| `v0.4.1` | OpenSpec adopted for agentic development workflow |
+| `v0.5.0` | CI/CD foundation — GitHub Actions (lint, validate, secret scan), Dependabot for workflow versions |
 
-The minor version maps to the project milestone (`v0` cluster up, `v1` tailnet integration, `v2` GitOps, `v3` core services, `v4` secrets pipeline). Patches accumulate within a milestone; bumping the minor signals a phase change.
+The minor version maps to the project milestone (`v0` cluster up, `v1` tailnet integration, `v2` GitOps, `v3` core services, `v4` secrets pipeline, `v5` CI/CD foundation). Patches accumulate within a milestone; bumping the minor signals a phase change.
 
 ---
 
