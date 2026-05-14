@@ -1,0 +1,108 @@
+---
+# 0. THE NAMESPACE
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: n8n
+
+---
+# 1. THE OLLAMA EGRESS
+# Tailscale egress Service. The operator sees this annotation, spins up an
+# egress proxy pod joined to the tailnet, and wires this Service to tunnel
+# in-cluster traffic to the `ollama` tailnet node. n8n's Ollama credential
+# points at ollama.n8n.svc.cluster.local — standard cluster DNS, no MagicDNS.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama
+  namespace: n8n
+  annotations:
+    tailscale.com/tailnet-fqdn: ollama.sturgeon-pancake.ts.net
+spec:
+  type: ExternalName
+  externalName: placeholder  # operator overwrites this
+
+---
+# 2. THE STORAGE
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: n8n-pvc
+  namespace: n8n
+spec:
+  storageClassName: local-path
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+# 3. THE APPLICATION
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: n8n
+  namespace: n8n
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: n8n
+  template:
+    metadata:
+      labels:
+        app: n8n
+    spec:
+      securityContext:
+        fsGroup: 1000
+        runAsUser: 1000
+        runAsNonRoot: true
+      containers:
+      - name: n8n
+        image: docker.io/n8nio/n8n:latest
+        env:
+        - name: TZ
+          value: America/New_York
+        - name: N8N_PORT
+          value: "5678"
+        - name: N8N_HOST
+          value: n8n
+        - name: N8N_PROTOCOL
+          value: http
+        ports:
+        - containerPort: 5678
+        volumeMounts:
+        - name: data
+          mountPath: /home/node/.n8n
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: n8n-pvc
+
+---
+# 4. THE TAILSCALE MAGIC
+apiVersion: v1
+kind: Service
+metadata:
+  name: n8n
+  namespace: n8n
+  annotations:
+    tailscale.com/hostname: n8n
+spec:
+  type: LoadBalancer
+  loadBalancerClass: tailscale
+  selector:
+    app: n8n
+  ports:
+  - port: 80
+    targetPort: 5678
