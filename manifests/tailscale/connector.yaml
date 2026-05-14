@@ -1,0 +1,9 @@
+apiVersion: tailscale.com/v1alpha1
+kind: Connector
+metadata:
+  name: tailnet-egress
+  namespace: tailscale
+spec:
+  # This makes the cluster nodes able to reach tailnet services.
+  # The operator will create a pod that acts as a gateway.
+  hostname: cluster-egress
