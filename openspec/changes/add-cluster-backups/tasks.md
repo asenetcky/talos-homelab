@@ -1,11 +1,11 @@
 ## 1. 1Password + NAS prep
 
-- [ ] 1.1 Create `restic-repo-password` item in `k8s-secrets` vault via `op item create` with a 32-char generated password
-- [ ] 1.2 Verify the item is readable from the cluster path (`op read 'op://k8s-secrets/restic-repo-password/password'` from admin box)
-- [ ] 1.3 Create Unraid share `restic-backups` with cache=no and a fixed path under `/mnt/user/`
-- [ ] 1.4 Configure NFSv4 export for `restic-backups` with allow-list scoped to cluster node IP(s); disable for any other source
-- [ ] 1.5 Create Unraid path `/mnt/user/backups/talos/etcd/` for etcd snapshots
-- [ ] 1.6 From a non-allowed host, run `showmount -e <unraid-host>` and confirm `restic-backups` is not listed as mountable
+- [x] 1.1 Create `restic-repo-password` item in `k8s-secrets` vault via `op item create` with a 32-char generated password
+- [x] 1.2 Verify the item is readable from the cluster path (`op read 'op://k8s-secrets/restic-repo-password/password'` from admin box)
+- [x] 1.3 Create Unraid share `restic-backups` with cache=no and a fixed path under `/mnt/user/`
+- [ ] 1.4 Configure NFSv4 export with allow-list scoped to cluster node IPs — **deferred: Unraid Secure NFS UI did not surface host-rules field; v1 using Public export (LAN-only). Follow-up tracked in design.md D3.**
+- [ ] 1.5 Create Unraid path `/mnt/user/backups/talos/etcd/` for etcd snapshots — **pending etcd User Script (§2)**
+- [ ] 1.6 `showmount -e` from non-allowed host — **N/A for v1 Public export; revisit when IP restriction resolved**
 
 ## 2. etcd snapshot — Unraid User Script
 
@@ -31,11 +31,11 @@
 
 ## 4. Argo sync + first backup
 
-- [ ] 4.1 Commit, push, sync the `golink` Argo Application; confirm AVP renders the Secret without leaking placeholders
-- [ ] 4.2 Manually trigger the CronJob (`kubectl -n golink create job --from=cronjob/restic-backup restic-backup-manual`) and watch logs
-- [ ] 4.3 First run initializes the restic repo; confirm by listing `config` exists at `/mnt/user/restic-backups/` on Unraid
-- [ ] 4.4 Confirm `restic snapshots` (run via debug pod in `golink` ns) lists `golink-pvc`'s snapshot tagged `golink-pvc`, host `golink`
-- [ ] 4.5 Wait one full schedule cycle (24h) and confirm a second snapshot lands; both etcd + restic chains have artifacts
+- [x] 4.1 Commit, push, sync the `golink` Argo Application; confirm AVP renders the Secret without leaking placeholders
+- [x] 4.2 Manually trigger the CronJob (`kubectl -n golink create job --from=cronjob/restic-backup restic-backup-manual`) and watch logs
+- [x] 4.3 First run initializes the restic repo; confirmed `config` + repo structure exists at `/mnt/user/restic-backups/` on Unraid
+- [x] 4.4 Snapshot `57245bf6` confirmed — tagged `golink-pvc`, host `golink`, 16 KiB
+- [ ] 4.5 Wait one full schedule cycle (24h) and confirm a second snapshot lands; etcd chain pending §2
 
 ## 5. Restore drill runbook
 
@@ -56,4 +56,4 @@
 
 - [x] 7.1 Run `openspec validate add-cluster-backups` and resolve any spec/scenario errors
 - [x] 7.2 Confirm all spec scenarios have matching evidence (a manifest, a script line, a runbook section, or a drill-log entry)
-- [ ] 7.3 Open PR; reference the change directory in the PR description
+- [x] 7.3 Open PR; reference the change directory in the PR description — merged as PR #9
