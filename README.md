@@ -104,7 +104,7 @@ The interesting parts of this build are the *choices*, not the YAML. Here's what
 
 | Considered | Chosen | Why |
 |------------|--------|-----|
-| MetalLB + reverse proxy, Cloudflare Tunnel, Tailscale Operator | **Tailscale Operator** | Identity-based access via existing tailnet. No public ingress, no certs to rotate, MagicDNS gives nice hostnames. Services declare exposure with `loadBalancerClass: tailscale`. |
+| MetalLB + reverse proxy, Cloudflare Tunnel, Tailscale Operator | **Tailscale Operator** | Identity-based access via existing tailnet. No public ingress, MagicDNS gives nice hostnames. Two modes are used depending on whether the workload demands HTTPS: `loadBalancerClass: tailscale` for an L4/TCP proxy (plain HTTP over the tailnet — fine for Beszel, golink), and `ingressClassName: tailscale` for L7 with TLS termination by the operator using a `*.ts.net` cert (used by n8n and Open WebUI; n8n in particular refuses to set its session cookie over plain HTTP). |
 
 ### Tailnet egress — per-workload egress Service
 
@@ -255,9 +255,9 @@ App-of-Apps pattern. Argo CD's `root-app` watches `apps/`, each Application poin
 │   ├── golink/
 │   │   └── golink.yaml                    # Namespace, PVC, Deployment, LB Service
 │   ├── n8n/
-│   │   └── n8n.yaml                       # Namespace, Ollama egress Service, PVC, Deployment, LB Service
+│   │   └── n8n.yaml                       # Namespace, Ollama egress Service, PVC, Deployment, ClusterIP + Tailscale Ingress
 │   ├── open-webui/
-│   │   └── open-webui.yaml                # Namespace, Ollama egress Service, PVC, Deployment, LB Service
+│   │   └── open-webui.yaml                # Namespace, AVP Secret, Ollama egress Service, PVC, Deployment, ClusterIP + Tailscale Ingress
 │   ├── storage/
 │   │   ├── kustomization.yaml             # Pulls upstream Rancher YAML
 │   │   └── patch-talos-var.yaml           # Routes provisioner to /var (Talos-friendly)
@@ -427,7 +427,7 @@ Annotated git tags mark cluster-capability milestones. `git describe` gives a cl
 | `v0.4.0` | End-to-end secrets pipeline — 1Password Connect + AVP rendering Secrets at sync time |
 | `v0.4.1` | OpenSpec adopted for agentic development workflow |
 | `v0.5.0` | CI/CD foundation — GitHub Actions (lint, validate, secret scan), Dependabot for workflow versions |
-| `v0.6.0` | AI infrastructure — Open WebUI on-cluster, n8n manifests, Tailscale egress Service pattern for pod → tailnet |
+| `v0.6.0` | AI infrastructure — Open WebUI and n8n on-cluster behind Tailscale Ingress (TLS termination); Tailscale egress Service for cluster → Ollama on the Framework server |
 
 The minor version maps to the project milestone (`v0` cluster up, `v1` tailnet integration, `v2` GitOps, `v3` core services, `v4` secrets pipeline, `v5` CI/CD foundation, `v6` AI infrastructure). Patches accumulate within a milestone; bumping the minor signals a phase change.
 

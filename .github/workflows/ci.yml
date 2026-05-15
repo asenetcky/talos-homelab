@@ -110,6 +110,7 @@ jobs:
             !.gemini/**
             !.opencode/**
             !.pi/**
+            !openspec/**
           config: ".markdownlint.json"
 
   typos:
