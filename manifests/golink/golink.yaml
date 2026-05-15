@@ -12,6 +12,10 @@ kind: PersistentVolumeClaim
 metadata:
   name: golink-pvc
   namespace: golink
+  labels:
+    # Marks this PVC for inclusion in nightly restic backups (see §4 below).
+    # Audit with: kubectl get pvc -A -l backup.homelab/include=true
+    backup.homelab/include: "true"
 spec:
   storageClassName: local-path
   accessModes:
@@ -79,3 +83,243 @@ spec:
   ports:
   - port: 80
     targetPort: 8080
+
+---
+# 4. BACKUPS — restic CronJob writing to Unraid NFS-backed shared restic repo.
+#
+# Per-namespace pattern: backup resources live in the same namespace as the
+# PVCs they cover. To add another stateful app to backups: copy this block
+# into that app's manifest, retarget the volume mounts, change `--host`, and
+# (only in a single "primary" namespace) keep the forget+prune step.
+
+# 4a. Cluster-scoped PV pointing at the Unraid NFS export.
+# claimRef pre-binds it to golink/restic-repo so other namespaces' PVs (each
+# pointing at the same nfs.path) cannot accidentally claim this one.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: restic-repo-nfs-golink
+  labels:
+    backup.homelab/role: repo
+spec:
+  capacity:
+    storage: 500Gi
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: golink
+    name: restic-repo
+  nfs:
+    server: 192.168.5.207
+    path: /mnt/user/restic-backups
+  mountOptions:
+    - nfsvers=4
+    - hard
+    - timeo=600
+    - retrans=2
+
+---
+# 4b. PVC binding the NFS PV.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: restic-repo
+  namespace: golink
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: ""
+  volumeName: restic-repo-nfs-golink
+  resources:
+    requests:
+      storage: 500Gi
+
+---
+# 4c. Restic repo password — rendered by argocd-vault-plugin from 1Password
+# at sync time. Source of truth: vault `k8s-secrets`, item `restic-repo-password`,
+# field `password`.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: restic-repo-password
+  namespace: golink
+type: Opaque
+stringData:
+  RESTIC_PASSWORD: <path:vaults/k8s-secrets/items/restic-repo-password#password>
+
+---
+# 4d. Backup + check scripts as a ConfigMap so they're reviewable in git.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: restic-backup-script
+  namespace: golink
+data:
+  backup.sh: |
+    #!/bin/sh
+    set -eu
+
+    # Initialize the repo on first run. Subsequent runs see it as already-init'd.
+    if ! restic snapshots > /dev/null 2>&1; then
+      echo "Initializing restic repo at $RESTIC_REPOSITORY"
+      restic init
+    fi
+
+    # Back up every PVC mounted under /backup/<pvc-name>/.
+    for dir in /backup/*; do
+      [ -d "$dir" ] || continue
+      tag=$(basename "$dir")
+      echo "Backing up $tag"
+      restic backup --tag "$tag" --host "$RESTIC_HOST" "$dir"
+    done
+
+    # Retention. Only the primary namespace sets RESTIC_RUN_PRUNE=true.
+    # Sibling-namespace CronJobs that copy this script must leave it unset
+    # to avoid concurrent prune races against the shared repo.
+    if [ "${RESTIC_RUN_PRUNE:-false}" = "true" ]; then
+      echo "Applying retention policy"
+      restic forget \
+        --keep-daily 7 \
+        --keep-weekly 4 \
+        --keep-monthly 6 \
+        --prune
+    fi
+
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) backup OK ($RESTIC_HOST)" \
+      >> "$RESTIC_REPOSITORY/last-run.log"
+  check.sh: |
+    #!/bin/sh
+    set -eu
+    restic check --read-data-subset=5%
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) check OK ($RESTIC_HOST)" \
+      >> "$RESTIC_REPOSITORY/last-check.log"
+
+---
+# 4e. Nightly backup CronJob. Runs at 03:00 — after the 02:30 etcd snapshot
+# on Unraid completes.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: restic-backup
+  namespace: golink
+spec:
+  schedule: "0 3 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: OnFailure
+          # restic preserves uid/gid; running as root keeps file ownership intact
+          # on restore. NFS export is locked to cluster node IPs as compensating
+          # control (see backup-restore-drill.md).
+          securityContext:
+            runAsUser: 0
+          containers:
+          - name: restic
+            # Pin to digest of the tag published >24h before this commit.
+            # Update: docker manifest inspect restic/restic:<tag> (filter linux/amd64 digest).
+            image: restic/restic:0.18.0@sha256:28f29bcc3d38a061e09f825600244cf9854f09dd59443e9cd1dfa038c22b43d2
+            command: ["/bin/sh", "/scripts/backup.sh"]
+            env:
+            - name: RESTIC_REPOSITORY
+              value: /repo
+            - name: RESTIC_HOST
+              value: golink
+            - name: RESTIC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: restic-repo-password
+                  key: RESTIC_PASSWORD
+            - name: RESTIC_RUN_PRUNE
+              value: "true"
+            volumeMounts:
+            - name: repo
+              mountPath: /repo
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            # One mount per opted-in PVC in this namespace. Each appears
+            # to the script as /backup/<pvc-name>/.
+            - name: golink-pvc
+              mountPath: /backup/golink-pvc
+              readOnly: true
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                cpu: 1000m
+                memory: 1Gi
+          volumes:
+          - name: repo
+            persistentVolumeClaim:
+              claimName: restic-repo
+          - name: scripts
+            configMap:
+              name: restic-backup-script
+              defaultMode: 0755
+          - name: golink-pvc
+            persistentVolumeClaim:
+              claimName: golink-pvc
+
+---
+# 4f. Weekly integrity check. Runs only in the primary namespace.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: restic-check
+  namespace: golink
+spec:
+  schedule: "30 4 * * 0"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsUser: 0
+          containers:
+          - name: restic
+            image: restic/restic:0.18.0@sha256:28f29bcc3d38a061e09f825600244cf9854f09dd59443e9cd1dfa038c22b43d2
+            command: ["/bin/sh", "/scripts/check.sh"]
+            env:
+            - name: RESTIC_REPOSITORY
+              value: /repo
+            - name: RESTIC_HOST
+              value: golink
+            - name: RESTIC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: restic-repo-password
+                  key: RESTIC_PASSWORD
+            volumeMounts:
+            - name: repo
+              mountPath: /repo
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                cpu: 500m
+                memory: 512Mi
+          volumes:
+          - name: repo
+            persistentVolumeClaim:
+              claimName: restic-repo
+          - name: scripts
+            configMap:
+              name: restic-backup-script
+              defaultMode: 0755

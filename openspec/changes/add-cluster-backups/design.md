@@ -3,8 +3,8 @@
 Talos homelab cluster has no backups today. Recent v0.4.0 work landed AVP + 1Password Connect, so the prerequisite secret-handling story is done — restic repo password can live in 1Password and reach the cluster as a rendered Secret.
 
 Current infra in play:
-- **Cluster:** Talos Linux, single control-plane + worker, GitOps via Argo CD.
-- **Secrets:** argocd-vault-plugin CMP sidecar in argocd-repo-server, sourcing from 1Password Connect (running as Docker Compose on Framework server with Tailscale sidecar). `<path:k8s-secrets/<item>/<field>>` placeholder syntax verified end-to-end via beszel-agent-key.
+- **Cluster:** 3-node Talos Linux (control-plane + workers), GitOps via Argo CD.
+- **Secrets:** argocd-vault-plugin CMP sidecar in argocd-repo-server, sourcing from 1Password Connect (running as Docker Compose on Framework server with Tailscale sidecar). `<path:vaults/k8s-secrets/items/<item>#<field>>` placeholder syntax verified end-to-end via beszel-agent-key.
 - **NAS:** Unraid, reachable on LAN + tailnet, already used for shared storage. Has User Scripts plugin.
 - **talosctl:** installed on Unraid (admin path, used during cluster bring-up).
 
@@ -48,18 +48,21 @@ User-confirmed parameters for this change (from proposal session):
 - Admin-box (Framework) systemd timer — rejected: Framework is laptop-class, can be off/asleep.
 - In-cluster CronJob with talosctl-in-pod — rejected: bootstrap-y (cluster snapshots itself); harder to recover when cluster is the broken thing.
 
-### D2. PVC backups = in-cluster restic CronJob → Unraid NFS export
+### D2. PVC backups = per-namespace restic CronJob → shared Unraid NFS export
 
-Single Kubernetes `CronJob` in `backups` namespace runs the official `restic/restic` image, mounts an NFS PVC pointing to a locked-down Unraid export, and runs `restic backup` against pre-staged snapshot mounts of each in-scope PVC.
+PVCs are namespace-scoped; a `CronJob` cannot mount a PVC from a different namespace. So backup resources live next to the workload they back up: each app namespace that holds an opt-in PVC gets its own NFS PV+PVC, AVP-rendered Secret, script ConfigMap, and `CronJob` running `restic/restic` and mounting the local app PVC read-only.
 
-- One repo, multi-tag (`--tag <pvc-name>`) — keeps repo count to 1 for retention sanity.
-- Restic password comes from a Secret rendered by AVP from 1Password.
-- Job schedule: nightly at 03:00 local (after etcd snapshot completes).
-- Retention enforced in same job: `restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune`.
+- All per-namespace CronJobs write to the **same** restic repository on the same NFS path (different namespace-scoped PVs all `nfs:` to the same `server`+`path`). Restic handles concurrent writers safely via repo-level file locking.
+- One repo, multi-tag (`--tag <pvc-name>`) and `--host <namespace>` — gives clear provenance per snapshot for restore.
+- Restic password comes from a Secret rendered by AVP from 1Password (one Secret per namespace, all referencing the same 1Password item).
+- Schedule: nightly at 03:00 local (after etcd snapshot completes).
+- Retention enforced in same job: `restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune`. Run from one namespace only (the "primary" — `golink` for v1) to avoid double-prune races.
+- Weekly `restic check --read-data-subset=5%` runs from the primary namespace only as a sibling CronJob.
 
 **Alternatives considered:**
-- Velero — rejected: heavy for a single-cluster homelab; overlaps with restic; needs object store.
-- Per-app sidecar backup containers — rejected: scales poorly, duplicates auth.
+- Single CronJob in a `backups` namespace mounting all PVCs — rejected: PVCs cannot be mounted across namespaces.
+- Single CronJob in `backups` ns reading via hostPath into local-path-provisioner internals — rejected: brittle, tightly coupled to storage class internals, requires privileged hostPath.
+- Velero — rejected: heavy for a homelab; overlaps with restic; needs object store.
 - borgbackup — rejected: restic chosen for simpler ops, official container, native S3/REST/local backends.
 
 ### D3. NFS over SMB or S3-compatible
@@ -67,34 +70,41 @@ Single Kubernetes `CronJob` in `backups` namespace runs the official `restic/res
 Unraid export over NFSv4 to `restic-backups` share. Mounted into the CronJob via a static-provisioned PV or `nfs-subdir-external-provisioner`-class PVC.
 
 - NFS is simpler than running MinIO on Unraid for this use case.
-- Locked-down via `/etc/exports`-equivalent: only the cluster node IPs in the allow list, `rw,no_root_squash` only for those, all-squash everywhere else.
+- `nfs.server` in the PV must be Unraid's **LAN IP**, not a Tailscale IP. NFS mounts happen at the Talos node level (kubelet); nodes do not have the Tailscale system extension, so `100.x.x.x` addresses are unreachable from the node network stack.
+- v1: export set to **Public** — Unraid "Secure" mode UI did not surface the host-rules entry field; IP restriction deferred. Acceptable for homelab (port 2049 not internet-exposed). Tracked for follow-up.
 
 **Alternative considered:** S3 (MinIO) on Unraid — rejected for complexity; S3 path stays open as a future migration.
 
 ### D4. Restic repo password seeding
 
 One-time bootstrap on the admin box:
-```
-op item create --category=password \
-  --title='restic-repo-password' \
+```bash
+op item create \
+  --category=password \
   --vault=k8s-secrets \
-  password="$(op item generate-password --recipe=letters,digits,symbols,32)"
+  --title=restic-repo-password \
+  "password=$(openssl rand -base64 32)"
 ```
 Manifest reference:
 ```yaml
 stringData:
-  RESTIC_PASSWORD: <path:k8s-secrets/restic-repo-password/password>
+  RESTIC_PASSWORD: <path:vaults/k8s-secrets/items/restic-repo-password#password>
 ```
 
 This matches the `beszel-agent-key` pattern already proven in v0.4.0.
 
-### D5. PVC selection — opt-in, not opt-out
+### D5. PVC selection — opt-in label, explicit mount
 
-Backups annotation drives inclusion:
-- PVCs labeled `backup.homelab/include=true` are mounted (read-only) into a sidecar that snapshots them into the restic source path.
-- New apps must explicitly opt in; prevents silently growing the backup repo.
+Backups label `backup.homelab/include=true` declares intent and is the lookup mechanism for review/audit. The per-namespace CronJob mounts each opted-in PVC in its own namespace under `volumes` and mounts each read-only at `/backup/<pvc-name>/`.
 
-**Alternative considered:** label-everything-by-default — rejected: silent storage growth, no review checkpoint.
+- Label is the source of truth at review time (`kubectl get pvc -A -l backup.homelab/include=true`).
+- Adding a new PVC to backups in an existing covered namespace = label it + add `volume`+`volumeMount` entry to that namespace's CronJob.
+- Adding the FIRST opt-in PVC in a new namespace = copy the seed pattern from `manifests/golink/golink.yaml` (NFS PV, PVC, Secret, ConfigMap, CronJob) and adapt names.
+- Restic backup loop iterates `/backup/*` and tags each by directory name (= PVC name).
+
+**Alternatives considered:**
+- Dynamic enumeration via in-pod `kubectl` + Job templating — rejected: orchestrator complexity, RBAC surface, harder to reason about.
+- Label-everything-by-default — rejected: silent storage growth, no review checkpoint.
 
 ### D6. Restore drill — quarterly, scripted
 
@@ -108,23 +118,23 @@ Drill outcome (pass/fail/notes) logged in the runbook itself with date.
 
 1. Create `restic-repo-password` in 1Password (D4).
 2. Create + lock down Unraid NFS export.
-3. Land manifests (`manifests/backups/`) + Argo Application; first sync seeds the restic repo.
+3. Land backup resources inside `manifests/golink/golink.yaml` (seed namespace) and label `golink-pvc`. Argo's existing `golink` Application syncs them on the next reconcile; first run seeds the restic repo.
 4. Land Unraid User Script for etcd snapshots; manually trigger once to verify.
 5. Wait one full day; verify both chains have a fresh artifact on NAS.
 6. Run restore drill once before declaring change complete.
 
 ## Risks / Trade-offs
 
-- **NFS export attack surface** → Mitigation: export bound to specific cluster node IPs; no wildcard. Verified with `showmount -e` from a non-allowed host.
+- **NFS export attack surface** → v1 mitigation: Public export, LAN-only (not internet-exposed). IP restriction deferred pending Unraid UI investigation. Future: lock to cluster node IPs via `/etc/exports.d/` or resolved Secure mode.
 - **Restic repo corruption goes unnoticed** → Mitigation: CronJob runs `restic check --read-data-subset=5%` weekly (separate schedule on the same CronJob with a different command, or a sibling CronJob).
 - **Single restic repo means a compromised cluster could destroy backups** → Mitigation accepted for v1; future state is `--append-only` REST server or offsite mirror. Documented in runbook.
-- **NFS PV uses `no_root_squash`** → Required for restic file ownership preservation on restore. Constrained to specific source IPs as compensating control.
+- **NFS PV uses `no_root_squash`** → Required for restic file ownership preservation on restore. IP-based compensating control deferred to follow-up (see NFS attack surface note above).
 - **User Script on Unraid silently fails (cron-style)** → Mitigation: script writes a `last-run.log` timestamp file; alert path TODO (ntfy backbone is queued separately).
 - **Quarterly drill cadence drifts** → Mitigation: calendar reminder + drill log lives in repo, so PR reviews catch missed quarters.
 
 ## Migration Plan
 
-No migration — net-new capability. Rollback is `kubectl delete -k manifests/backups/` + remove Unraid User Script + revoke NFS export. Restic repo on NAS is durable and re-attachable later.
+No migration — net-new capability. Rollback is reverting the per-namespace backup blocks (e.g. the new resources in `manifests/golink/golink.yaml`) + removing Unraid User Script + revoking NFS export. Restic repo on NAS is durable and re-attachable later.
 
 ## Open Questions
 
