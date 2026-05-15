@@ -29,6 +29,8 @@ flowchart LR
         GoLink[golink<br/>go/ short links]
         Beszel[Beszel hub<br/>monitoring]
         Argo[Argo CD UI]
+        OpenWebUI[Open WebUI<br/>AI chat]
+        N8n[n8n<br/>workflow automation]
     end
 
     subgraph TalosCluster[Talos Kubernetes Cluster — 3 nodes]
@@ -52,7 +54,7 @@ flowchart LR
 
     subgraph FW[Framework Server — Fedora]
         direction TB
-        AI[Ollama + OpenWebUI<br/>local AI stack]
+        Ollama[Ollama<br/>local AI backend]
         Connect[1Password Connect<br/>op-connect]
     end
 
@@ -65,6 +67,9 @@ flowchart LR
     APPS --> GoLink
     APPS --> Beszel
     APPS --> Argo
+    APPS --> OpenWebUI
+    APPS --> N8n
+    APPS -.->|tailnet egress| Ollama
     BAGENT --> Beszel
     Unraid -.->|future: PVC backup target| TalosCluster
     Unraid --> Backups
@@ -100,6 +105,12 @@ The interesting parts of this build are the *choices*, not the YAML. Here's what
 | Considered | Chosen | Why |
 |------------|--------|-----|
 | MetalLB + reverse proxy, Cloudflare Tunnel, Tailscale Operator | **Tailscale Operator** | Identity-based access via existing tailnet. No public ingress, no certs to rotate, MagicDNS gives nice hostnames. Services declare exposure with `loadBalancerClass: tailscale`. |
+
+### Tailnet egress — per-workload egress Service
+
+| Considered | Chosen | Why |
+|------------|--------|-----|
+| Raw tailnet IP + bare `cluster-egress` Connector, CoreDNS forwarding for `*.ts.net`, per-workload Tailscale **egress Service** | **Egress Service** | Cluster pods can't resolve `*.ts.net` via CoreDNS, and pod-level routing through a hostname-only Connector is undocumented and unverified. Each workload needing a tailnet service declares an `ExternalName` Service annotated with `tailscale.com/tailnet-fqdn`; the operator provisions an egress proxy pod and the workload addresses the target through normal cluster DNS. Open WebUI and n8n both reach Ollama on the Framework server this way. |
 
 ### GitOps tool — Argo CD
 
@@ -164,6 +175,8 @@ The git copy stays as a placeholder; the rendered Secret in the cluster has the 
 | **golink** | Tailnet-only `go/<name>` URL shortener ([tailscale/golink](https://github.com/tailscale/golink)) | `golink` |
 | **Beszel hub** | Lightweight host metrics dashboard ([henrygd/beszel](https://github.com/henrygd/beszel)) | `beszel` |
 | **Beszel agent** | DaemonSet — one per node, reports to the hub | (host-network on each node IP, port `45876`) |
+| **Open WebUI** | AI chat front-end ([open-webui/open-webui](https://github.com/open-webui/open-webui)); reaches Ollama on the Framework server via a Tailscale egress Service | `open-webui` |
+| **n8n** | Workflow automation ([n8n-io/n8n](https://github.com/n8n-io/n8n)); reaches Ollama via the same egress pattern | `n8n` |
 
 Plus cluster-internal infrastructure: the **Tailscale Kubernetes Operator** (handles all tailnet ingress), the **Rancher Local Path Provisioner** (patched for Talos so PVCs land at `/var/local-path-provisioner` instead of the read-only `/opt`), and the **argocd-vault-plugin sidecar** on `argocd-repo-server` (renders Secret placeholders at sync time).
 
@@ -229,6 +242,8 @@ App-of-Apps pattern. Argo CD's `root-app` watches `apps/`, each Application poin
 │   ├── beszel-agent-app.yaml              # Beszel agents (DaemonSet, all nodes)
 │   ├── beszel-app.yaml                    # Beszel monitoring hub
 │   ├── golink-app.yaml                    # Tailnet URL shortener
+│   ├── n8n-app.yaml                       # n8n workflow automation
+│   ├── open-webui-app.yaml                # Open WebUI AI chat front-end
 │   └── storage-app.yaml                   # Rancher local-path-provisioner (patched)
 ├── manifests/                             # Kubernetes resources, GitOps-reconciled
 │   ├── argocd/
@@ -239,9 +254,15 @@ App-of-Apps pattern. Argo CD's `root-app` watches `apps/`, each Application poin
 │   │   └── beszel-agent.yaml              # Per-node DaemonSet + AVP-rendered Secret
 │   ├── golink/
 │   │   └── golink.yaml                    # Namespace, PVC, Deployment, LB Service
-│   └── storage/
-│       ├── kustomization.yaml             # Pulls upstream Rancher YAML
-│       └── patch-talos-var.yaml           # Routes provisioner to /var (Talos-friendly)
+│   ├── n8n/
+│   │   └── n8n.yaml                       # Namespace, Ollama egress Service, PVC, Deployment, LB Service
+│   ├── open-webui/
+│   │   └── open-webui.yaml                # Namespace, Ollama egress Service, PVC, Deployment, LB Service
+│   ├── storage/
+│   │   ├── kustomization.yaml             # Pulls upstream Rancher YAML
+│   │   └── patch-talos-var.yaml           # Routes provisioner to /var (Talos-friendly)
+│   └── tailscale/
+│       └── connector.yaml                 # Tailscale Connector — cluster egress to the tailnet
 ├── bootstrap/                             # Imperatively applied, NOT GitOps-managed
 │   └── argocd-vault-plugin/               # AVP CMP install (ConfigMap + repo-server patch)
 │       ├── cmp-plugin.yaml
@@ -406,8 +427,9 @@ Annotated git tags mark cluster-capability milestones. `git describe` gives a cl
 | `v0.4.0` | End-to-end secrets pipeline — 1Password Connect + AVP rendering Secrets at sync time |
 | `v0.4.1` | OpenSpec adopted for agentic development workflow |
 | `v0.5.0` | CI/CD foundation — GitHub Actions (lint, validate, secret scan), Dependabot for workflow versions |
+| `v0.6.0` | AI infrastructure — Open WebUI on-cluster, n8n manifests, Tailscale egress Service pattern for pod → tailnet |
 
-The minor version maps to the project milestone (`v0` cluster up, `v1` tailnet integration, `v2` GitOps, `v3` core services, `v4` secrets pipeline, `v5` CI/CD foundation). Patches accumulate within a milestone; bumping the minor signals a phase change.
+The minor version maps to the project milestone (`v0` cluster up, `v1` tailnet integration, `v2` GitOps, `v3` core services, `v4` secrets pipeline, `v5` CI/CD foundation, `v6` AI infrastructure). Patches accumulate within a milestone; bumping the minor signals a phase change.
 
 ---
 
