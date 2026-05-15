@@ -23,7 +23,20 @@ spec:
   externalName: placeholder  # operator overwrites this
 
 ---
-# 2. THE STORAGE
+# 2. THE SECRET
+# Rendered by argocd-vault-plugin at sync time — source of truth is the
+# 1Password item k8s-secrets/open-webui-secret-key, field `password`.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: open-webui-secret-key
+  namespace: open-webui
+type: Opaque
+stringData:
+  WEBUI_SECRET_KEY: <path:vaults/k8s-secrets/items/open-webui-secret-key#password>
+
+---
+# 3. THE STORAGE
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -68,6 +81,11 @@ spec:
           value: http://ollama.open-webui.svc.cluster.local:11434
         - name: TZ
           value: America/New_York
+        - name: WEBUI_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: open-webui-secret-key
+              key: WEBUI_SECRET_KEY
         ports:
         - containerPort: 8080
         volumeMounts:
