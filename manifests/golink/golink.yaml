@@ -75,6 +75,8 @@ kind: Service
 metadata:
   name: golink
   namespace: golink
+  annotations:
+    tailscale.com/hostname: go
 spec:
   type: LoadBalancer
   loadBalancerClass: tailscale
