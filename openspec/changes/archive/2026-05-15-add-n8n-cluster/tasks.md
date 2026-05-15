@@ -18,5 +18,5 @@
 
 - [x] 4.1 Apply manifests and wait for pod readiness
 - [x] 4.2 Verify n8n accessibility via tailnet
-- [ ] 4.3 Verify the Tailscale egress proxy pod for `ollama` is created: `kubectl get pods -n tailscale`
-- [ ] 4.4 Configure the n8n Ollama credential to point at `http://ollama.n8n.svc.cluster.local:11434` and test connectivity
+- [x] 4.3 Verify the Tailscale egress proxy pod for `ollama` is created: `kubectl get pods -n tailscale`
+- [x] 4.4 Configure the n8n Ollama credential to point at `http://ollama.n8n.svc.cluster.local:11434` and test connectivity
