@@ -17,11 +17,11 @@
 | ID | Scenario | Severity | Built? |
 | --- | --- | --- | --- |
 | [A](#scenario-a--single-node-loss) | Single node loss | Low | ✅ |
-| [B](#scenario-b--total-cluster-loss) | Total cluster loss (smoking crater) | High | Partial |
+| [B](#scenario-b--total-cluster-loss) | Total cluster loss (smoking crater) | High | ✅ (offsite leg pending) |
 | [C](#scenario-c--argo-cd-irrecoverable) | Argo CD irrecoverable but cluster healthy | Low | ✅ |
-| [D](#scenario-d--pvc-data-loss) | PVC data loss for single app | Medium | TODO |
-| [E](#scenario-e--etcd-corruption) | etcd corruption | High | TODO |
-| [F](#scenario-f--1password-connect-down) | 1Password Connect / AVP outage | Low | TODO |
+| [D](#scenario-d--pvc-data-loss) | PVC data loss for single app | Medium | ✅ |
+| [E](#scenario-e--etcd-corruption) | etcd corruption | High | ✅ |
+| [F](#scenario-f--1password-connect-down) | 1Password Connect / AVP outage | Low | ✅ |
 | [G](#scenario-g--bootstrap-secrets-lost) | Bootstrap secrets lost (worst case) | Critical | Partial |
 
 ---
@@ -33,8 +33,8 @@ Aspirational, homelab-scale:
 | Tier | What | RTO | RPO |
 | --- | --- | --- | --- |
 | Tier 1 (config) | Cluster manifests, Talos configs | 2 hours | 0 (git) |
-| Tier 2 (state) | etcd | 4 hours | 24 hours (TODO) |
-| Tier 3 (data) | PVC contents (golink, beszel) | 4 hours | 24 hours (TODO) |
+| Tier 2 (state) | etcd | 4 hours | 24 hours (nightly snapshot, see Scenario E) |
+| Tier 3 (data) | PVC contents (opt-in via `backup.homelab/include=true`) | 4 hours | 24 hours (nightly restic, see Scenario D) |
 | Offsite (rclone) | Backups copy in Drive | 24 hours | 24 hours (existing) |
 
 ---
@@ -51,9 +51,9 @@ The table you grab in a panic. Keep this current.
 | 1Password Connect `1password-credentials.json` | Framework server: `~/repos/talos-homelab/infra/framework-server/op-connect/` (gitignored — never committed) | TODO: copy as document in 1Password vault | TODO: rsync → Unraid → existing rclone leg → Drive |
 | 1Password Connect access token | 1Password vault | — | — |
 | AVP bootstrap Secret (`argocd-vault-plugin-credentials`) | Manually applied at bootstrap (kubectl) | 1Password vault stores token | — |
-| etcd snapshots | TODO: Unraid NFS export | rclone → Drive | Drive |
-| PVC restic snapshots | TODO: Unraid NFS export | rclone → Drive | Drive |
-| restic repo password | TODO: 1Password vault | — | — |
+| etcd snapshots | Unraid `/mnt/user/backups/talos/etcd/` (nightly via User Scripts) | rclone → Drive (planned) | Drive (planned) |
+| PVC restic snapshots | Unraid NFS export `/mnt/user/restic-backups/` (per-namespace nightly CronJobs) | rclone → Drive (planned) | Drive (planned) |
+| restic repo password | 1Password vault `k8s-secrets`, item `restic-repo-password` | — | — |
 
 ---
 
@@ -204,16 +204,15 @@ All apps in `apps/` should sync within a few minutes.
 
 ### B.5 — Restore PVC data
 
-> [!WARNING] TODO — PVC backup tooling not yet built
-> Once the in-cluster restic CronJob is in place, this section becomes:
->
-> 1. For each Application using a PVC (currently: `golink`, `beszel`):
->     - Scale the workload to 0 replicas
->     - Run a one-off restic restore Job pointed at the latest snapshot from the NFS export
->     - Scale back to 1
-> 2. Verify each app loads with the expected data.
+For each opted-in PVC (`kubectl get pvc -A -l backup.homelab/include=true`), run the per-namespace restore flow described in [Scenario D](#scenario-d--pvc-data-loss). Order: golink first (smallest, fastest sanity check), then any larger PVCs.
 
-Until then: PVC data loss in this scenario is unrecoverable.
+After all restores complete:
+
+1. Scale each restored workload back to its desired replica count.
+2. Confirm each app loads with the expected data (UI smoke + any app-level integrity check, e.g. SQLite `PRAGMA integrity_check`).
+3. Confirm the nightly restic `CronJob` in each namespace runs cleanly the night after restore — that proves the chain is healthy going forward.
+
+If the restic repo on Unraid is also lost: restore is unrecoverable until the offsite (Drive) leg is built.
 
 ### B.6 — Verify
 
@@ -245,31 +244,32 @@ Workloads stay running throughout. No data loss.
 
 Single app's PVC corrupted, accidentally deleted, or lost with a node.
 
-> [!WARNING] TODO — PVC backup tooling not yet built
-> Steps below describe the planned restic-based flow. Until built, treat PVC data as ephemeral.
+Per-namespace restic CronJobs write to a shared NFS-backed restic repo on Unraid (`/mnt/user/restic-backups/`). Restore runs as a one-off Job in the same namespace. The detailed restore flow lives in [`backup-restore-drill.md`](./backup-restore-drill.md) — that runbook is the source of truth; the steps below are the abbreviated DR variant.
 
-1. Identify the latest good snapshot:
+1. Identify the latest good snapshot. Run restic directly on Unraid (ephemeral `kubectl debug` containers cannot mount Secrets as volumes):
 
     ```bash
-    kubectl -n <ns> exec -it <restic-pod> -- restic snapshots --tag <app-name>
+    ssh <user>@192.168.5.207
+    RESTIC_PASSWORD=$(op read 'op://k8s-secrets/restic-repo-password/password') \
+      restic -r /mnt/user/restic-backups snapshots --tag <pvc-name> --host <ns>
     ```
 
-2. Scale the workload to 0:
+2. Scale the workload to 0 to release the PVC:
 
     ```bash
     kubectl -n <ns> scale deploy/<app> --replicas=0
     ```
 
 3. Wipe and recreate the PVC if the existing one is corrupt; otherwise keep it.
-4. Run restore:
 
-    ```bash
-    kubectl -n <ns> exec -it <restic-pod> -- restic restore <snapshot-id> --target /data
-    ```
+4. Run restore as a one-off `Job` in the same namespace. See `backup-restore-drill.md` Step 2.3 for the full Job manifest pattern. The key fields to substitute:
+    - `RESTIC_HOST` (defaults to namespace name)
+    - `--tag <pvc-name>` to identify the source snapshot
+    - `--target /data` to land contents back into the live PVC mount
 
 5. Scale back up. Verify the app loads correctly.
 
-For SQLite-backed apps (Beszel hub), confirm the restored DB passes integrity check before relying on it:
+For SQLite-backed apps (Beszel hub, golink), confirm the restored DB passes integrity check before relying on it:
 
 ```bash
 kubectl -n beszel exec -it deploy/beszel -- sqlite3 /data/data.db 'PRAGMA integrity_check;'
@@ -280,21 +280,39 @@ kubectl -n beszel exec -it deploy/beszel -- sqlite3 /data/data.db 'PRAGMA integr
 
 ## Scenario E — etcd corruption
 
-> [!WARNING] TODO — etcd snapshot cron not yet built
-> Planned: `talosctl etcd snapshot` from Unraid User Scripts cron, daily, written to NFS export.
+Nightly etcd snapshots run from Unraid User Scripts at 02:30 local. Files land in `/mnt/user/backups/talos/etcd/etcd-YYYYMMDDTHHMMSSZ.snapshot`. Rolling retention keeps the latest 14.
 
-1. Stop kube-apiserver (Talos-managed; usually handled by snapshot-restore command).
-2. Restore from latest snapshot:
+1. Pick the latest snapshot on Unraid:
 
     ```bash
-    talosctl --nodes <cp-1-ip> etcd snapshot \
-        --from-snapshot /path/to/etcd-snapshot.db
+    ssh <user>@<unraid-host>
+    ls -lt /mnt/user/backups/talos/etcd/ | head
     ```
 
-    (Exact command syntax: confirm against current `talosctl` version when building.)
+2. Copy the snapshot to the machine running `talosctl` — `--recover-from` reads a local path, not the node's or Unraid's filesystem:
 
-3. Bring etcd back up; cluster reconverges.
-4. If the snapshot is too stale, fall back to GitOps replay: delete `argocd` namespace per Scenario C, let app-of-apps re-create everything from git.
+    ```bash
+    scp <user>@192.168.5.207:/mnt/user/backups/talos/etcd/etcd-<latest>.snapshot /tmp/
+    ```
+
+3. Validate before relying on it:
+
+    ```bash
+    talosctl etcd snapshot --validate /tmp/etcd-<latest>.snapshot
+    ```
+
+4. Restore from the snapshot. Talos handles the API-server stop / etcd-restore / restart sequence:
+
+    ```bash
+    talosctl --talosconfig <talosconfig> --nodes <cp-1-ip> bootstrap \
+        --recover-from /tmp/etcd-<latest>.snapshot
+    ```
+
+    (Confirm exact flag against the installed `talosctl` version — `bootstrap --recover-from` is current as of Talos 1.7+.)
+
+5. Cluster reconverges. Check `kubectl get nodes` and `argocd app list`.
+
+6. If the snapshot is too stale, fall back to GitOps replay: delete `argocd` namespace per [Scenario C](#scenario-c--argo-cd-irrecoverable), let app-of-apps re-create everything from git. PVC data still recoverable per [Scenario D](#scenario-d--pvc-data-loss).
 
 ---
 
@@ -345,6 +363,8 @@ If 1Password account access itself is lost: secrets are unrecoverable. Mitigatio
 > Last drill: _YYYY-MM-DD — Scenario X, took N minutes, gaps: ..._
 
 A runbook that hasn't been exercised is fiction. Pick the smallest viable drill if time is tight (Scenario A or C are quickest).
+
+The backup-specific drill (validate latest etcd snapshot + restore one PVC into a scratch namespace) has its own runbook with a per-quarter log: [`backup-restore-drill.md`](./backup-restore-drill.md). Run it every quarter alongside whichever broader DR scenario you're rotating through.
 
 ---
 

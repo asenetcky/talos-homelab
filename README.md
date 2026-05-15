@@ -71,7 +71,7 @@ flowchart LR
     APPS --> N8n
     APPS -.->|tailnet egress| Ollama
     BAGENT --> Beszel
-    Unraid -.->|future: PVC backup target| TalosCluster
+    TalosCluster -.->|nightly restic CronJob → NFS| Unraid
     Unraid --> Backups
 ```
 
@@ -194,12 +194,14 @@ Things on other hosts that the cluster integrates with. Compose definitions live
 
 Three-tier strategy. Cluster manifests + Argo CD reconciliation cover the easy case; the two harder cases are worked separately.
 
-| Tier | What | How |
-|------|------|-----|
-| **Tier 1 — recoverable from source** | Cluster manifests | This repo + Argo CD sync. Survives a full cluster wipe. |
-| **Tier 1 — recoverable from source** | Talos machine configs | Stored in 1Password. Bootstrap material survives a simultaneous wipe of every node. |
-| **Tier 2 — speeds recovery** *(planned)* | etcd snapshots | `talosctl etcd snapshot` cron from an admin box → Unraid path → existing rclone → Google Drive. |
-| **Tier 3 — irreplaceable** *(planned)* | PVC data | In-cluster CronJob → locked-down Unraid NFS export → existing rclone → Google Drive. SQLite uses `sqlite3 ".backup"` for consistency, not raw tar. |
+| Tier | What | How | Status |
+|------|------|-----|--------|
+| **Tier 1 — recoverable from source** | Cluster manifests | This repo + Argo CD sync. Survives a full cluster wipe. | ✅ |
+| **Tier 1 — recoverable from source** | Talos machine configs | Stored in 1Password. Bootstrap material survives a simultaneous wipe of every node. | ✅ |
+| **Tier 2 — speeds recovery** | etcd snapshots | `talosctl etcd snapshot` via Unraid User Scripts (02:30 nightly) → `/mnt/user/backups/talos/etcd/` → rclone → Google Drive (planned). | ⚙️ Unraid script pending |
+| **Tier 3 — irreplaceable** | PVC data | Per-namespace restic `CronJob` (03:00 nightly) → shared Unraid NFS export (`/mnt/user/restic-backups/`) → rclone → Google Drive (planned). Password in 1Password `k8s-secrets`. Opt-in via `backup.homelab/include=true` label. | ✅ manifests merged; first sync pending |
+
+Quarterly restore drill procedure: [`docs/runbooks/backup-restore-drill.md`](docs/runbooks/backup-restore-drill.md).
 
 The offsite leg leans on an existing `rclone`-on-Unraid → Google Drive cron. Not a versioned backup — it's a one-way mirror — but it's an off-site copy that costs nothing and was already running. GCS via S3-interop is the upgrade path if/when proper retention semantics are needed.
 
@@ -253,7 +255,7 @@ App-of-Apps pattern. Argo CD's `root-app` watches `apps/`, each Application poin
 │   ├── beszel-agent/
 │   │   └── beszel-agent.yaml              # Per-node DaemonSet + AVP-rendered Secret
 │   ├── golink/
-│   │   └── golink.yaml                    # Namespace, PVC, Deployment, LB Service
+│   │   └── golink.yaml                    # Namespace, PVC, Deployment, LB Service + restic backup resources (seed namespace)
 │   ├── n8n/
 │   │   └── n8n.yaml                       # Namespace, Ollama egress Service, PVC, Deployment, ClusterIP + Tailscale Ingress
 │   ├── open-webui/
@@ -275,6 +277,7 @@ App-of-Apps pattern. Argo CD's `root-app` watches `apps/`, each Application poin
 ├── docs/                                  # Runbooks + operational docs
 │   └── runbooks/
 │       ├── 1password-connect-token-rotation.md   # Every 180 days
+│       ├── backup-restore-drill.md               # Quarterly drill: etcd snapshot validate + restic PVC restore
 │       └── disaster-recovery.md                  # Single-node loss → smoking crater scenarios
 ├── .github/                               # CI/CD + repo hygiene
 │   ├── workflows/
@@ -428,6 +431,7 @@ Annotated git tags mark cluster-capability milestones. `git describe` gives a cl
 | `v0.4.1` | OpenSpec adopted for agentic development workflow |
 | `v0.5.0` | CI/CD foundation — GitHub Actions (lint, validate, secret scan), Dependabot for workflow versions |
 | `v0.6.0` | AI infrastructure — Open WebUI and n8n on-cluster behind Tailscale Ingress (TLS termination); Tailscale egress Service for cluster → Ollama on the Framework server |
+| `v0.7.0` | Cluster backups — per-namespace restic CronJob pattern (golink seed); etcd snapshot runbook; quarterly restore-drill procedure; DR runbook fully concrete |
 
 The minor version maps to the project milestone (`v0` cluster up, `v1` tailnet integration, `v2` GitOps, `v3` core services, `v4` secrets pipeline, `v5` CI/CD foundation, `v6` AI infrastructure). Patches accumulate within a milestone; bumping the minor signals a phase change.
 

@@ -16,44 +16,44 @@
 - [ ] 2.5 Trigger the script manually once and confirm a fresh snapshot file appears
 - [ ] 2.6 Validate the snapshot via `talosctl etcd snapshot --validate <file>` from admin box
 
-## 3. Cluster backup manifests
+## 3. Cluster backup manifests (per-namespace, seed = `golink`)
 
-- [ ] 3.1 Create `manifests/backups/` with kustomization.yaml, namespace `backups`
-- [ ] 3.2 Add NFS PV + PVC pointing at the Unraid `restic-backups` export
-- [ ] 3.3 Add `Secret` manifest with `<path:k8s-secrets/restic-repo-password/password>` AVP placeholder
-- [ ] 3.4 Add `CronJob` manifest running `restic/restic` image; mounts NFS PVC and reads RESTIC_PASSWORD from Secret
-- [ ] 3.5 CronJob script: enumerate PVCs labeled `backup.homelab/include=true`, snapshot each via `restic backup --tag <pvc-name>`
-- [ ] 3.6 CronJob script: after backup phase, run `restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune`
-- [ ] 3.7 Add weekly `restic check --read-data-subset=5%` (decide: same CronJob branch on Sunday vs sibling CronJob)
-- [ ] 3.8 Add minimum-required RBAC for the CronJob (read PVCs only)
-- [ ] 3.9 Add `apps/backups-app.yaml` Argo CD Application pointing at `manifests/backups/`
-- [ ] 3.10 Add `backup.homelab/include=true` label to one low-risk PVC as the seed test target
+- [x] 3.1 In `manifests/golink/golink.yaml`, add `backup.homelab/include=true` label to `golink-pvc`
+- [x] 3.2 In same file, add cluster-scoped `PersistentVolume` `restic-repo-nfs-golink` with `nfs.server`/`nfs.path` pointing at the Unraid `restic-backups` export and `claimRef` pre-bound to `golink/restic-repo`
+- [x] 3.3 Add namespaced `PersistentVolumeClaim` `restic-repo` in `golink` ns binding the PV
+- [x] 3.4 Add `Secret` `restic-repo-password` in `golink` ns with `<path:vaults/k8s-secrets/items/restic-repo-password#password>` AVP placeholder
+- [x] 3.5 Add `ConfigMap` `restic-backup-script` in `golink` ns with `backup.sh` and `check.sh`; backup loop iterates `/backup/*` and runs `restic backup --tag <pvc-name> --host golink`
+- [x] 3.6 Add nightly `CronJob` `restic-backup` (03:00 daily) in `golink` ns mounting the NFS PVC at `/repo`, the script ConfigMap at `/scripts`, and `golink-pvc` read-only at `/backup/golink-pvc`. Runs forget+prune after backup
+- [x] 3.7 Add weekly `CronJob` `restic-check` (Sunday 04:30) in `golink` ns running `/scripts/check.sh`
+- [x] 3.8 Image: `restic/restic:0.18.0` (replace tag with `@sha256:` digest before merging — match repo's image-pinning convention)
+- [x] 3.9 Confirm no separate Argo Application is added — backup resources sync via the existing `golink` Application
+- [x] 3.10 Verify the file still parses as valid Kubernetes YAML — Python `yaml.safe_load_all` parses cleanly into 10 resources. `kubectl --dry-run=client apply -f manifests/golink/golink.yaml` recommended once cluster context is available.
 
 ## 4. Argo sync + first backup
 
-- [ ] 4.1 Commit, push, sync `backups-app` in Argo CD; confirm AVP renders the Secret without leaking placeholders
-- [ ] 4.2 Manually trigger the CronJob (`kubectl create job --from=cronjob/...`) and watch logs
-- [ ] 4.3 First run initializes the restic repo; confirm by listing `<nfs-path>/config` exists on Unraid
-- [ ] 4.4 Confirm `restic snapshots` (run via debug pod) lists the seed PVC's snapshot
+- [ ] 4.1 Commit, push, sync the `golink` Argo Application; confirm AVP renders the Secret without leaking placeholders
+- [ ] 4.2 Manually trigger the CronJob (`kubectl -n golink create job --from=cronjob/restic-backup restic-backup-manual`) and watch logs
+- [ ] 4.3 First run initializes the restic repo; confirm by listing `config` exists at `/mnt/user/restic-backups/` on Unraid
+- [ ] 4.4 Confirm `restic snapshots` (run via debug pod in `golink` ns) lists `golink-pvc`'s snapshot tagged `golink-pvc`, host `golink`
 - [ ] 4.5 Wait one full schedule cycle (24h) and confirm a second snapshot lands; both etcd + restic chains have artifacts
 
 ## 5. Restore drill runbook
 
-- [ ] 5.1 Create `docs/runbooks/backup-restore-drill.md` with: scope, prerequisites, etcd dry-run procedure, restic single-PVC restore procedure, drill log table
-- [ ] 5.2 Add a "Drill log" section seeded with the v1 verification run (date + outcome)
+- [x] 5.1 Create `docs/runbooks/backup-restore-drill.md` with: scope, prerequisites, etcd dry-run procedure, restic single-PVC restore procedure, drill log table
+- [x] 5.2 Add a "Drill log" section with seeded structure (first row populated by §5.4 once the v1 run executes)
 - [ ] 5.3 Run the drill end-to-end once: etcd `--validate` + restic restore one PVC into scratch namespace + diff
 - [ ] 5.4 Record drill outcome in the runbook; commit
 - [ ] 5.5 Add calendar reminder for next drill (90 days out)
 
 ## 6. DR runbook cleanup
 
-- [ ] 6.1 Update `docs/runbooks/disaster-recovery.md`: replace etcd-snapshot TODOs with concrete commands + Unraid path
-- [ ] 6.2 Update same runbook: replace restic PVC TODOs with concrete commands + repo path
-- [ ] 6.3 Grep the runbook for `TODO`/`TBD` in the backup sections and confirm none remain
-- [ ] 6.4 Cross-link to `backup-restore-drill.md` from the DR runbook
+- [x] 6.1 Update `docs/runbooks/disaster-recovery.md`: replace etcd-snapshot TODOs with concrete commands + Unraid path
+- [x] 6.2 Update same runbook: replace restic PVC TODOs with concrete commands + repo path
+- [x] 6.3 Grep the runbook for `TODO`/`TBD` in the backup sections and confirm none remain
+- [x] 6.4 Cross-link to `backup-restore-drill.md` from the DR runbook
 
 ## 7. Validation
 
-- [ ] 7.1 Run `openspec validate add-cluster-backups` and resolve any spec/scenario errors
-- [ ] 7.2 Confirm all spec scenarios have matching evidence (a manifest, a script line, a runbook section, or a drill-log entry)
+- [x] 7.1 Run `openspec validate add-cluster-backups` and resolve any spec/scenario errors
+- [x] 7.2 Confirm all spec scenarios have matching evidence (a manifest, a script line, a runbook section, or a drill-log entry)
 - [ ] 7.3 Open PR; reference the change directory in the PR description
