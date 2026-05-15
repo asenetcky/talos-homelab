@@ -77,6 +77,8 @@ Pattern (substitute `<source-ns>`, `<pvc-tag>`, and `<UNRAID_HOST>`):
 
 ```bash
 # Fetch password from 1Password directly — AVP only runs at ArgoCD sync time.
+# Note: op read uses op:// URI syntax; AVP placeholders use <path:vaults/...#field> — both
+# resolve the same item, different tools, different syntax.
 kubectl -n "$NS" create secret generic restic-repo-password \
   --from-literal=RESTIC_PASSWORD="$(op read 'op://k8s-secrets/restic-repo-password/password')"
 
@@ -134,11 +136,7 @@ spec:
         args:
           - |
             set -eu
-            # Find the latest snapshot for the chosen PVC tag and host.
-            SNAP_ID=\$(restic snapshots --tag <pvc-tag> --host <source-ns> --json \
-              | sed 's/.*"id":"\([^"]*\)".*/\1/' | tail -1)
-            echo "Restoring \$SNAP_ID"
-            restic restore "\$SNAP_ID" --target /restore
+            restic restore latest --tag <pvc-tag> --host <source-ns> --target /restore
         env:
         - name: RESTIC_REPOSITORY
           value: /repo

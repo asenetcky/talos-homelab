@@ -246,17 +246,13 @@ Single app's PVC corrupted, accidentally deleted, or lost with a node.
 
 Per-namespace restic CronJobs write to a shared NFS-backed restic repo on Unraid (`/mnt/user/restic-backups/`). Restore runs as a one-off Job in the same namespace. The detailed restore flow lives in [`backup-restore-drill.md`](./backup-restore-drill.md) — that runbook is the source of truth; the steps below are the abbreviated DR variant.
 
-1. Identify the latest good snapshot. Spin up a debug pod in the affected namespace mounting the restic repo PVC and the password Secret:
+1. Identify the latest good snapshot. Run restic directly on Unraid (ephemeral `kubectl debug` containers cannot mount Secrets as volumes):
 
     ```bash
-    kubectl -n <ns> debug --image=restic/restic:0.18.0 \
-      --env=RESTIC_REPOSITORY=/repo \
-      --env=RESTIC_PASSWORD_FILE=/secret/RESTIC_PASSWORD \
-      --share-processes -it tmp-restic \
-      -- snapshots --tag <pvc-name> --host <ns>
+    ssh <user>@192.168.5.207
+    RESTIC_PASSWORD=$(op read 'op://k8s-secrets/restic-repo-password/password') \
+      restic -r /mnt/user/restic-backups snapshots --tag <pvc-name> --host <ns>
     ```
-
-    Or read directly off Unraid: `restic -r /mnt/user/restic-backups snapshots --tag <pvc-name>` from a host with the password.
 
 2. Scale the workload to 0 to release the PVC:
 
@@ -293,24 +289,30 @@ Nightly etcd snapshots run from Unraid User Scripts at 02:30 local. Files land i
     ls -lt /mnt/user/backups/talos/etcd/ | head
     ```
 
-2. Validate the snapshot before relying on it:
+2. Copy the snapshot to the machine running `talosctl` — `--recover-from` reads a local path, not the node's or Unraid's filesystem:
 
     ```bash
-    talosctl etcd snapshot --validate /mnt/user/backups/talos/etcd/etcd-<latest>.snapshot
+    scp <user>@192.168.5.207:/mnt/user/backups/talos/etcd/etcd-<latest>.snapshot /tmp/
     ```
 
-3. Restore from the snapshot. Talos handles the API-server stop / etcd-restore / restart sequence:
+3. Validate before relying on it:
+
+    ```bash
+    talosctl etcd snapshot --validate /tmp/etcd-<latest>.snapshot
+    ```
+
+4. Restore from the snapshot. Talos handles the API-server stop / etcd-restore / restart sequence:
 
     ```bash
     talosctl --talosconfig <talosconfig> --nodes <cp-1-ip> bootstrap \
-        --recover-from /mnt/user/backups/talos/etcd/etcd-<latest>.snapshot
+        --recover-from /tmp/etcd-<latest>.snapshot
     ```
 
     (Confirm exact flag against the installed `talosctl` version — `bootstrap --recover-from` is current as of Talos 1.7+.)
 
-4. Cluster reconverges. Check `kubectl get nodes` and `argocd app list`.
+5. Cluster reconverges. Check `kubectl get nodes` and `argocd app list`.
 
-5. If the snapshot is too stale, fall back to GitOps replay: delete `argocd` namespace per [Scenario C](#scenario-c--argo-cd-irrecoverable), let app-of-apps re-create everything from git. PVC data still recoverable per [Scenario D](#scenario-d--pvc-data-loss).
+6. If the snapshot is too stale, fall back to GitOps replay: delete `argocd` namespace per [Scenario C](#scenario-c--argo-cd-irrecoverable), let app-of-apps re-create everything from git. PVC data still recoverable per [Scenario D](#scenario-d--pvc-data-loss).
 
 ---
 

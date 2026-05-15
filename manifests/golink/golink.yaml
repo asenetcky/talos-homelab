@@ -161,13 +161,18 @@ data:
     #!/bin/sh
     set -eu
 
-    # Initialize the repo on first run. Subsequent runs see it as already-init'd.
-    if ! restic snapshots > /dev/null 2>&1; then
+    # File existence check avoids swallowing password/network errors that
+    # `restic snapshots` would mask — on mismatch that command exits 1 just
+    # like "repo missing", which would trigger a second restic init and create
+    # a new repo keyed to the wrong password.
+    if [ ! -f "$RESTIC_REPOSITORY/config" ]; then
       echo "Initializing restic repo at $RESTIC_REPOSITORY"
       restic init
     fi
 
     # Back up every PVC mounted under /backup/<pvc-name>/.
+    # WARNING: SQLite DBs (e.g. golink.db) are copied hot — no write quiesce.
+    # Always run PRAGMA integrity_check on the restored file before relying on it.
     for dir in /backup/*; do
       [ -d "$dir" ] || continue
       tag=$(basename "$dir")
@@ -186,15 +191,10 @@ data:
         --keep-monthly 6 \
         --prune
     fi
-
-    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) backup OK ($RESTIC_HOST)" \
-      >> "$RESTIC_REPOSITORY/last-run.log"
   check.sh: |
     #!/bin/sh
     set -eu
     restic check --read-data-subset=5%
-    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) check OK ($RESTIC_HOST)" \
-      >> "$RESTIC_REPOSITORY/last-check.log"
 
 ---
 # 4e. Nightly backup CronJob. Runs at 03:00 — after the 02:30 etcd snapshot
@@ -211,15 +211,28 @@ spec:
   failedJobsHistoryLimit: 5
   jobTemplate:
     spec:
+      activeDeadlineSeconds: 3600
       backoffLimit: 1
       template:
         spec:
           restartPolicy: OnFailure
+          # golink-pvc is RWO; co-locate with the golink pod so both mounts land
+          # on the same node and avoid Multi-Attach errors.
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchLabels:
+                    app: golink
+                topologyKey: kubernetes.io/hostname
           # restic preserves uid/gid; running as root keeps file ownership intact
-          # on restore. NFS export is locked to cluster node IPs as compensating
-          # control (see backup-restore-drill.md).
+          # on restore. NFS export is Public (v1); IP restriction is a follow-up
+          # item (see design.md D3). runAsNonRoot omitted intentionally — root
+          # is required; setting runAsNonRoot: false makes the intent explicit
+          # but Talos default PSA is baseline, not restricted, so no label needed.
           securityContext:
             runAsUser: 0
+            runAsNonRoot: false
           containers:
           - name: restic
             # Pin to digest of the tag published >24h before this commit.
@@ -282,6 +295,7 @@ spec:
   failedJobsHistoryLimit: 5
   jobTemplate:
     spec:
+      activeDeadlineSeconds: 7200
       backoffLimit: 1
       template:
         spec:
