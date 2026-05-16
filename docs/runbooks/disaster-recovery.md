@@ -51,7 +51,7 @@ The table you grab in a panic. Keep this current.
 | 1Password Connect `1password-credentials.json` | Framework server: `~/repos/talos-homelab/infra/framework-server/op-connect/` (gitignored — never committed) | TODO: copy as document in 1Password vault | TODO: rsync → Unraid → existing rclone leg → Drive |
 | 1Password Connect access token | 1Password vault | — | — |
 | AVP bootstrap Secret (`argocd-vault-plugin-credentials`) | Manually applied at bootstrap (kubectl) | 1Password vault stores token | — |
-| etcd snapshots | Unraid `/mnt/user/backups/talos/etcd/` (nightly via User Scripts) | rclone → Drive (planned) | Drive (planned) |
+| etcd snapshots | Unraid `/mnt/user/backups/talos/etcd/` (nightly via framework-server systemd timer) | rclone → Drive (planned) | Drive (planned) |
 | PVC restic snapshots | Unraid NFS export `/mnt/user/restic-backups/` (per-namespace nightly CronJobs) | rclone → Drive (planned) | Drive (planned) |
 | restic repo password | 1Password vault `k8s-secrets`, item `restic-repo-password` | — | — |
 
@@ -280,7 +280,7 @@ kubectl -n beszel exec -it deploy/beszel -- sqlite3 /data/data.db 'PRAGMA integr
 
 ## Scenario E — etcd corruption
 
-Nightly etcd snapshots run from Unraid User Scripts at 02:30 local. Files land in `/mnt/user/backups/talos/etcd/etcd-YYYYMMDDTHHMMSSZ.snapshot`. Rolling retention keeps the latest 14.
+Nightly etcd snapshots run from a systemd timer on framework-server at 02:30 local. Files land in `/mnt/user/backups/talos/etcd/etcd-YYYYMMDDTHHMMSSZ.snapshot`. Rolling retention keeps the latest 14.
 
 1. Pick the latest snapshot on Unraid:
 

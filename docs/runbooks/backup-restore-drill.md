@@ -39,10 +39,10 @@ scp <user>@<unraid-host>:$SNAP /tmp/
 ### Step 1.3 — Validate
 
 ```bash
-talosctl etcd snapshot --validate /tmp/etcd-<latest>.snapshot
+etcdutl snapshot status /tmp/etcd-<latest>.snapshot
 ```
 
-Expected: command exits 0 and prints snapshot metadata (member ID, revision, etc.). Failure = chain is broken; investigate the Unraid User Script before recording the drill.
+Expected: command prints snapshot metadata (hash, revision, total keys, total size). Failure = chain is broken; investigate the framework-server systemd timer before recording the drill.
 
 ### Step 1.4 — Clean up
 

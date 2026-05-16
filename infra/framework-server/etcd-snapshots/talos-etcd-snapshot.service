@@ -1,0 +1,12 @@
+[Unit]
+Description=Talos etcd snapshot to Unraid NAS
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/mnt/unraid-backups
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/talos-etcd-snapshot.sh
+User=admin
+Group=admin
+Environment=HOME=/home/admin
