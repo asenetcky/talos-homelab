@@ -204,11 +204,7 @@ Append a row each quarter. Don't delete history — old rows are evidence the ch
 
 | Date (UTC) | Operator | etcd validate | restic restore PVC | Outcome | Notes / gaps |
 |---|---|---|---|---|---|
-| _YYYY-MM-DD_ | _name_ | pass / fail | _pvc-name_ | pass / fail | _short_ |
-
-### Pending v1 verification
-
-The first run of this drill — required before the `add-cluster-backups` change is considered complete — has not yet been executed. Replace this paragraph with the first row of the drill log when done.
+| 2026-05-18 | asenetcky | pass | golink-pvc | pass | v1 — in-cluster CronJob (backup-system/etcd-snapshot); etcd hash c231a4aa 619 keys; SQLite PRAGMA integrity_check ok |
 
 ---
 
