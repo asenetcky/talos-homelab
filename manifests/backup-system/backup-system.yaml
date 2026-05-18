@@ -63,12 +63,8 @@ spec:
 ---
 # 3. TALOSCONFIG SECRET — rendered by argocd-vault-plugin from 1Password at
 # sync time. Source of truth: vault `k8s-secrets`, item
-# `talos-homelab-elitedesk-cluster-config`.
-#
-# To find the exact field name run:
-#   op item get 'talos-homelab-elitedesk-cluster-config' --vault k8s-secrets --format json \
-#     | jq '[.fields[] | {label,value}]'
-# then update the placeholder below to match (e.g. #password, #talosconfig, etc.).
+# `talos-homelab-elitedesk-cluster-config` (Secure Note type).
+# Field is `notesPlain` — the text body of a 1Password Secure Note.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -76,7 +72,7 @@ metadata:
   namespace: backup-system
 type: Opaque
 stringData:
-  config: <path:vaults/k8s-secrets/items/talos-homelab-elitedesk-cluster-config#talosconfig>
+  config: <path:vaults/k8s-secrets/items/talos-homelab-elitedesk-cluster-config#notesPlain>
 
 ---
 # 4. NIGHTLY ETCD SNAPSHOT CRONJOB.
