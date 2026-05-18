@@ -51,7 +51,7 @@ The table you grab in a panic. Keep this current.
 | 1Password Connect `1password-credentials.json` | Framework server: `~/repos/talos-homelab/infra/framework-server/op-connect/` (gitignored — never committed) | TODO: copy as document in 1Password vault | TODO: rsync → Unraid → existing rclone leg → Drive |
 | 1Password Connect access token | 1Password vault | — | — |
 | AVP bootstrap Secret (`argocd-vault-plugin-credentials`) | Manually applied at bootstrap (kubectl) | 1Password vault stores token | — |
-| etcd snapshots | Unraid `/mnt/user/backups/talos/etcd/` (nightly via framework-server systemd timer) | rclone → Drive (planned) | Drive (planned) |
+| etcd snapshots | Unraid `/mnt/user/restic-backups/talos/etcd/` (nightly via in-cluster CronJob `backup-system/etcd-snapshot`) | rclone → Drive (planned) | Drive (planned) |
 | PVC restic snapshots | Unraid NFS export `/mnt/user/restic-backups/` (per-namespace nightly CronJobs) | rclone → Drive (planned) | Drive (planned) |
 | restic repo password | 1Password vault `k8s-secrets`, item `restic-repo-password` | — | — |
 
@@ -280,25 +280,25 @@ kubectl -n beszel exec -it deploy/beszel -- sqlite3 /data/data.db 'PRAGMA integr
 
 ## Scenario E — etcd corruption
 
-Nightly etcd snapshots run from a systemd timer on framework-server at 02:30 local. Files land in `/mnt/user/backups/talos/etcd/etcd-YYYYMMDDTHHMMSSZ.snapshot`. Rolling retention keeps the latest 14.
+Nightly etcd snapshots run from an in-cluster CronJob (`backup-system/etcd-snapshot`) at 02:30 UTC. Files land in `/mnt/user/restic-backups/talos/etcd/etcd-YYYYMMDDTHHMMSSZ.snapshot` on Unraid. Rolling retention keeps the latest 14.
 
 1. Pick the latest snapshot on Unraid:
 
     ```bash
     ssh <user>@<unraid-host>
-    ls -lt /mnt/user/backups/talos/etcd/ | head
+    ls -lt /mnt/user/restic-backups/talos/etcd/ | head
     ```
 
 2. Copy the snapshot to the machine running `talosctl` — `--recover-from` reads a local path, not the node's or Unraid's filesystem:
 
     ```bash
-    scp <user>@192.168.5.207:/mnt/user/backups/talos/etcd/etcd-<latest>.snapshot /tmp/
+    scp <user>@192.168.5.207:/mnt/user/restic-backups/talos/etcd/etcd-<latest>.snapshot /tmp/
     ```
 
 3. Validate before relying on it:
 
     ```bash
-    talosctl etcd snapshot --validate /tmp/etcd-<latest>.snapshot
+    etcdutl snapshot status /tmp/etcd-<latest>.snapshot
     ```
 
 4. Restore from the snapshot. Talos handles the API-server stop / etcd-restore / restart sequence:

@@ -1,0 +1,141 @@
+---
+# 0. NAMESPACE
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: backup-system
+
+---
+# 1. CLUSTER-SCOPED NFS PV — points at the same Unraid share as the restic
+# repo but is pre-bound to backup-system/backup-nfs so other namespaces cannot
+# claim it. The CronJob writes etcd snapshots to /backup/talos/etcd/ within the
+# mount; the restic repo lives under /backup/ at its own subdirs.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: restic-repo-nfs-backup-system
+  labels:
+    backup.homelab/role: etcd-backup
+spec:
+  capacity:
+    storage: 500Gi
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: backup-system
+    name: backup-nfs
+  nfs:
+    server: 192.168.5.207
+    path: /mnt/user/restic-backups
+  mountOptions:
+    - nfsvers=4
+    - hard
+    - timeo=600
+    - retrans=2
+
+---
+# 2. PVC binding the NFS PV.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backup-nfs
+  namespace: backup-system
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: ""
+  volumeName: restic-repo-nfs-backup-system
+  resources:
+    requests:
+      storage: 500Gi
+
+---
+# 3. TALOSCONFIG SECRET — rendered by argocd-vault-plugin from 1Password at
+# sync time. Source of truth: vault `k8s-secrets`, item
+# `talos-homelab-elitedesk-cluster-config`.
+#
+# To find the exact field name run:
+#   op item get 'talos-homelab-elitedesk-cluster-config' --vault k8s-secrets --format json \
+#     | jq '[.fields[] | {label,value}]'
+# then update the placeholder below to match (e.g. #password, #talosconfig, etc.).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: talosconfig
+  namespace: backup-system
+type: Opaque
+stringData:
+  config: <path:vaults/k8s-secrets/items/talos-homelab-elitedesk-cluster-config#talosconfig>
+
+---
+# 4. NIGHTLY ETCD SNAPSHOT CRONJOB.
+#
+# Runs at 02:30 UTC — before the 03:00 restic PVC backups.
+# Writes to /mnt/user/restic-backups/talos/etcd/ on Unraid (same NFS share as
+# restic). Creates the subdir on first run via mkdir -p.
+# Retention: keeps 14 most recent snapshots, removes older ones.
+#
+# Uses atomic write (PARTIAL → mv) so a failed snapshot never leaves a
+# corrupt file at the final path.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: etcd-snapshot
+  namespace: backup-system
+spec:
+  schedule: "30 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 3600
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+          containers:
+          - name: talosctl
+            # Pin to digest of v1.13.0.
+            # Update: skopeo inspect docker://ghcr.io/siderolabs/talosctl:<tag> | jq .Digest
+            image: ghcr.io/siderolabs/talosctl:v1.13.0@sha256:cf5be4c584572787eda0f5818404d2380f041b1022ce85454b25d4e01334fba6
+            command: ["/bin/sh", "-c"]
+            args:
+              - |
+                set -eu
+                TIMESTAMP=$(date -u +%Y%m%dT%H%M%SZ)
+                DEST=/backup/talos/etcd/etcd-${TIMESTAMP}.snapshot
+                PARTIAL=${DEST}.partial
+                mkdir -p /backup/talos/etcd
+                talosctl -n 192.168.5.177 etcd snapshot "$PARTIAL"
+                mv "$PARTIAL" "$DEST"
+                ls -t /backup/talos/etcd/*.snapshot 2>/dev/null | tail -n +15 | xargs -r rm --
+            env:
+            - name: TALOSCONFIG
+              value: /etc/talos/config
+            volumeMounts:
+            - name: talosconfig
+              mountPath: /etc/talos
+              readOnly: true
+            - name: backup
+              mountPath: /backup
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                cpu: 500m
+                memory: 256Mi
+          volumes:
+          - name: talosconfig
+            secret:
+              secretName: talosconfig
+          - name: backup
+            persistentVolumeClaim:
+              claimName: backup-nfs
