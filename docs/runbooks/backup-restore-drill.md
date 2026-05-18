@@ -25,9 +25,9 @@
 
 ```bash
 ssh <user>@<unraid-host>
-ls -lt /mnt/user/backups/talos/etcd/ | head
+ls -lt /mnt/user/restic-backups/talos/etcd/ | head
 # choose the most recent etcd-YYYYMMDDTHHMMSSZ.snapshot
-SNAP=/mnt/user/backups/talos/etcd/etcd-<latest>.snapshot
+SNAP=/mnt/user/restic-backups/talos/etcd/etcd-<latest>.snapshot
 ```
 
 ### Step 1.2 — Copy to dev machine
@@ -39,10 +39,10 @@ scp <user>@<unraid-host>:$SNAP /tmp/
 ### Step 1.3 — Validate
 
 ```bash
-talosctl etcd snapshot --validate /tmp/etcd-<latest>.snapshot
+etcdutl snapshot status /tmp/etcd-<latest>.snapshot
 ```
 
-Expected: command exits 0 and prints snapshot metadata (member ID, revision, etc.). Failure = chain is broken; investigate the Unraid User Script before recording the drill.
+Expected: command prints snapshot metadata (hash, revision, total keys, total size). Failure = chain is broken; investigate the `backup-system/etcd-snapshot` CronJob logs before recording the drill.
 
 ### Step 1.4 — Clean up
 

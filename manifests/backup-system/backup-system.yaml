@@ -1,0 +1,230 @@
+---
+# 0. NAMESPACE
+# PSA labels set to `baseline` to match Talos cluster default and allow the
+# root-user CronJob below (etcd snapshot writes to NFS where uid preservation
+# isn't critical, but talosctl image is scratch + busybox sidecar pattern
+# needs root to write the snapshot file). `baseline` permits runAsUser: 0
+# but blocks host* escapes — appropriate for backup workloads.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: backup-system
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/warn: baseline
+
+---
+# 1. CLUSTER-SCOPED NFS PV — points at the same Unraid share as the restic
+# repo but is pre-bound to backup-system/backup-nfs so other namespaces cannot
+# claim it. The CronJob writes etcd snapshots to /backup/talos/etcd/ within the
+# mount; the restic repo lives under /backup/ at its own subdirs.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: restic-repo-nfs-backup-system
+  labels:
+    backup.homelab/role: etcd-backup
+spec:
+  capacity:
+    storage: 500Gi
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: backup-system
+    name: backup-nfs
+  nfs:
+    server: 192.168.5.207
+    path: /mnt/user/restic-backups
+  mountOptions:
+    - nfsvers=4
+    - hard
+    - timeo=600
+    - retrans=2
+
+---
+# 2. PVC binding the NFS PV.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backup-nfs
+  namespace: backup-system
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: ""
+  volumeName: restic-repo-nfs-backup-system
+  resources:
+    requests:
+      storage: 500Gi
+
+---
+# 3. TALOSCONFIG SECRET — rendered by argocd-vault-plugin from 1Password at
+# sync time. Source of truth: vault `k8s-secrets`, item
+# `talos-homelab-elitedesk-cluster-config` (Secure Note type).
+# Field is `notesPlain` — the text body of a 1Password Secure Note.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: talosconfig
+  namespace: backup-system
+type: Opaque
+stringData:
+  config: <path:vaults/k8s-secrets/items/talos-homelab-cluster-talosconfig#notesPlain>
+
+---
+# 4. NIGHTLY ETCD SNAPSHOT CRONJOB.
+#
+# Runs at 02:30 UTC — before the 03:00 restic PVC backups.
+# Writes to /mnt/user/restic-backups/talos/etcd/ on Unraid (same NFS share as
+# restic). Creates the subdir on first run via mkdir -p.
+# Retention: keeps 14 most recent snapshots, removes older ones.
+#
+# Uses atomic write (PARTIAL → mv) so a failed snapshot never leaves a
+# corrupt file at the final path.
+#
+# Container layout:
+#   - initContainer `copy-talosctl` runs the upstream scratch talosctl image
+#     (no shell, only the /talosctl binary) and copies the binary into a
+#     shared emptyDir.
+#   - main container `snapshot` runs busybox (has /bin/sh, mkdir, mv, ls,
+#     xargs, date) and invokes the copied /tools/talosctl binary.
+# This pattern is required because ghcr.io/siderolabs/talosctl is built FROM
+# scratch with ENTRYPOINT ["/talosctl"] — there is no shell to wrap the
+# atomic-write and retention logic.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: etcd-snapshot
+  namespace: backup-system
+spec:
+  schedule: "30 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 3600
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          # Root required to write to the NFS-backed PVC (Unraid export is in
+          # Public mode; uid mapping is no_root_squash-equivalent for v1).
+          # Talos default PSA is `baseline`, which permits runAsUser: 0.
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+          initContainers:
+          # The ghcr.io/siderolabs/talosctl image is built FROM scratch with
+          # ENTRYPOINT ["/talosctl"] and contains only that one binary — no
+          # shell, no cp. To stage the binary into a shared volume for the
+          # main container, we use a two-step init:
+          #
+          #   1. `stage-busybox` — runs the busybox image; copies the
+          #      statically-linked busybox binary into the shared `tools`
+          #      volume so we have `cp` available in the next step.
+          #   2. `stage-talosctl` — runs the talosctl scratch image, but
+          #      overrides its entrypoint with the busybox binary we just
+          #      staged. busybox is musl-static, so it executes inside the
+          #      scratch rootfs with no library dependencies.
+          #
+          # Result: /tools/talosctl is the real binary, fully air-gapped,
+          # no network calls, no custom registry image to maintain.
+          - name: stage-busybox
+            # musl variant — statically-linked (static-pie) so the binary
+            # runs inside the scratch talosctl image with zero library
+            # dependencies. Pinned to multi-arch index digest of 1.37.0-musl.
+            # Update: skopeo inspect docker://busybox:<tag>-musl | jq .Digest
+            image: busybox:1.37.0-musl@sha256:19b646668802469d968a05342a601e78da4322a414a7c09b1c9ee25165042138
+            # `cp` in busybox is a symlink to /bin/busybox; copying the
+            # busybox multi-call binary is enough. `-p` preserves mode (+x).
+            command: ["/bin/cp", "-p", "/bin/busybox", "/tools/busybox"]
+            volumeMounts:
+            - name: tools
+              mountPath: /tools
+            resources:
+              requests:
+                cpu: 10m
+                memory: 16Mi
+              limits:
+                cpu: 100m
+                memory: 64Mi
+          - name: stage-talosctl
+            image: ghcr.io/siderolabs/talosctl:v1.13.0@sha256:cf5be4c584572787eda0f5818404d2380f041b1022ce85454b25d4e01334fba6
+            # Override the scratch image's entrypoint with the staged
+            # busybox binary; invoke its `cp` applet to copy talosctl.
+            command: ["/tools/busybox", "cp", "-p", "/talosctl", "/tools/talosctl"]
+            volumeMounts:
+            - name: tools
+              mountPath: /tools
+            resources:
+              requests:
+                cpu: 10m
+                memory: 16Mi
+              limits:
+                cpu: 100m
+                memory: 64Mi
+          containers:
+          - name: snapshot
+            # busybox: small, includes sh + the coreutils used below.
+            # musl variant — statically-linked (static-pie) so the binary
+            # runs inside the scratch talosctl image with zero library
+            # dependencies. Pinned to multi-arch index digest of 1.37.0-musl.
+            # Update: skopeo inspect docker://busybox:<tag>-musl | jq .Digest
+            image: busybox:1.37.0-musl@sha256:19b646668802469d968a05342a601e78da4322a414a7c09b1c9ee25165042138
+            command: ["/bin/sh", "-c"]
+            args:
+              - |
+                set -eu
+                # The `tools` mount is readOnly at the volumeMount level, but
+                # files staged by initContainers retain their mode. Defensive
+                # chmod would fail on a readOnly mount, so we rely on cp -p
+                # in the staging step (verified: talosctl image ships /talosctl
+                # with mode 0755).
+                TIMESTAMP=$(date -u +%Y%m%dT%H%M%SZ)
+                DEST=/backup/talos/etcd/etcd-${TIMESTAMP}.snapshot
+                PARTIAL=${DEST}.partial
+                mkdir -p /backup/talos/etcd
+                /tools/talosctl -n 192.168.5.177 etcd snapshot "$PARTIAL"
+                mv "$PARTIAL" "$DEST"
+                # Retention: keep the 14 newest *.snapshot files, delete older.
+                # `ls -t` lists newest first; `tail -n +15` skips the first 14.
+                # `-r` on xargs avoids running rm with zero args when no
+                # extras exist (busybox xargs supports -r).
+                ls -t /backup/talos/etcd/*.snapshot 2>/dev/null | tail -n +15 | xargs -r rm --
+            env:
+            - name: TALOSCONFIG
+              value: /etc/talos/config
+            volumeMounts:
+            - name: talosconfig
+              mountPath: /etc/talos
+              readOnly: true
+            - name: backup
+              mountPath: /backup
+            - name: tools
+              mountPath: /tools
+              readOnly: true
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                cpu: 500m
+                memory: 256Mi
+          volumes:
+          - name: talosconfig
+            secret:
+              secretName: talosconfig
+              defaultMode: 0400
+          - name: backup
+            persistentVolumeClaim:
+              claimName: backup-nfs
+          - name: tools
+            # ~100MB talosctl + ~1MB busybox; 200Mi gives headroom and
+            # caps ephemeral-storage consumption per Job pod.
+            emptyDir:
+              sizeLimit: 200Mi

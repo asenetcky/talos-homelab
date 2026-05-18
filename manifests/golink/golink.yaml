@@ -188,6 +188,8 @@ data:
     if [ "${RESTIC_RUN_PRUNE:-false}" = "true" ]; then
       echo "Applying retention policy"
       restic forget \
+        --host "$RESTIC_HOST" \
+        --group-by host,tags \
         --keep-daily 7 \
         --keep-weekly 4 \
         --keep-monthly 6 \
@@ -211,6 +213,7 @@ spec:
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 5
+  startingDeadlineSeconds: 300
   jobTemplate:
     spec:
       activeDeadlineSeconds: 3600
@@ -295,6 +298,7 @@ spec:
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 5
+  startingDeadlineSeconds: 300
   jobTemplate:
     spec:
       activeDeadlineSeconds: 7200
@@ -304,6 +308,7 @@ spec:
           restartPolicy: OnFailure
           securityContext:
             runAsUser: 0
+            runAsNonRoot: false
           containers:
           - name: restic
             image: restic/restic:0.18.0@sha256:28f29bcc3d38a061e09f825600244cf9854f09dd59443e9cd1dfa038c22b43d2
