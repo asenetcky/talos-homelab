@@ -72,7 +72,7 @@ metadata:
   namespace: backup-system
 type: Opaque
 stringData:
-  config: <path:vaults/k8s-secrets/items/talos-homelab-elitedesk-cluster-config#notesPlain>
+  config: <path:vaults/k8s-secrets/items/talos-homelab-cluster-talosconfig#notesPlain>
 
 ---
 # 4. NIGHTLY ETCD SNAPSHOT CRONJOB.
