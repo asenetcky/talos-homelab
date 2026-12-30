@@ -1,0 +1,76 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":semanticCommits", ":semanticCommitTypeAll(chore)"],
+  "timezone": "America/New_York",
+  "schedule": ["* 0-6 * * 6"],
+  "minimumReleaseAge": "3 days",
+  "minimumReleaseAgeBehaviour": "timestamp-optional",
+  "automerge": false,
+  "labels": ["dependencies"],
+  "enabledManagers": ["kubernetes", "docker-compose", "custom.regex"],
+  "ignorePaths": ["openspec/**"],
+  "kubernetes": {
+    "managerFilePatterns": ["/^manifests/.+\\.yaml$/", "/^bootstrap/.+\\.yaml$/"]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Images in the AVP patch, which has no kind and so is skipped by the kubernetes manager",
+      "managerFilePatterns": ["/^bootstrap/argocd-vault-plugin/repo-server-patch\\.yaml$/"],
+      "matchStrings": ["image: (?<depName>[^\\s:@]+):(?<currentValue>[^\\s@]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?"],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "argocd-vault-plugin binary",
+      "managerFilePatterns": ["/^bootstrap/argocd-vault-plugin/repo-server-patch\\.yaml$/"],
+      "matchStrings": ["(?<depName>argoproj-labs/argocd-vault-plugin)/releases/download/v(?<currentValue>[\\d.]+)/argocd-vault-plugin_[\\d.]+_linux"],
+      "autoReplaceStringTemplate": "{{{depName}}}/releases/download/v{{{newValue}}}/argocd-vault-plugin_{{{newValue}}}_linux",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Manifests fetched from raw.githubusercontent.com (local-path-provisioner, Argo CD install)",
+      "managerFilePatterns": ["/^manifests/storage/kustomization\\.yaml$/", "/^README\\.md$/", "/^docs/runbooks/.+\\.md$/"],
+      "matchStrings": ["raw\\.githubusercontent\\.com/(?<depName>[^/\\s]+/[^/\\s]+)/(?<currentValue>v[\\d.]+)/"],
+      "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
+      "description": "restic image in the restore drill",
+      "managerFilePatterns": ["/^docs/runbooks/.+\\.md$/"],
+      "matchStrings": ["image: (?<depName>restic/restic):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]+)"],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchPackageNames": ["henrygd/beszel", "henrygd/beszel-agent"],
+      "groupName": "beszel"
+    },
+    {
+      "matchPackageNames": ["1password/connect-api", "1password/connect-sync"],
+      "groupName": "1password-connect"
+    },
+    {
+      "matchPackageNames": ["quay.io/argoproj/argocd", "argoproj/argo-cd"],
+      "groupName": "argo-cd",
+      "prBodyNotes": ["Merging does not upgrade Argo CD. Apply it by hand: see step 6 of docs/runbooks/bring-up-after-idle.md."]
+    },
+    {
+      "description": "3.x is a one-way database upgrade. Remove this rule once the Migration Report is clean.",
+      "matchPackageNames": ["docker.io/n8nio/n8n", "n8nio/n8n"],
+      "allowedVersions": "<3"
+    },
+    {
+      "matchPackageNames": ["docker.io/n8nio/n8n", "n8nio/n8n", "ghcr.io/open-webui/open-webui"],
+      "prBodyNotes": ["Back up this app's PVC before merging: it migrates its database on start and is not in the nightly restic backup."]
+    },
+    {
+      "description": "talosctl follows the Talos minor version on the nodes. Change this with each Talos upgrade.",
+      "matchPackageNames": ["ghcr.io/siderolabs/talosctl"],
+      "allowedVersions": "/^v1\\.13\\./"
+    }
+  ]
+}

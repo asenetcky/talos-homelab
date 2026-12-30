@@ -222,7 +222,7 @@ Every pull request runs three workflows under `.github/workflows/`. The pipeline
 | `security.yml` | Gitleaks | Secret scan; AVP placeholders allowlisted in `.gitleaks.toml`. Also runs weekly on schedule. |
 | `pr-title.yml` | Semantic PR title | Enforces Conventional Commits (`feat:`, `fix:`, `docs:`, `ci:`, etc.) |
 
-Dependabot (`.github/dependabot.yml`) opens grouped weekly PRs for `github-actions` version bumps. Kubernetes manifest image tags are NOT auto-bumped — Dependabot's `docker` ecosystem only scans Dockerfiles. Renovate would cover manifest image tags if/when that becomes worth the operational cost.
+Dependabot (`.github/dependabot.yml`) opens grouped weekly PRs for `github-actions` version bumps. Everything else is [Renovate](https://docs.renovatebot.com/)'s job (`renovate.json`): it opens PRs on Saturday mornings for images in `manifests/`, the compose stack, the AVP patch, the Argo CD install version and the local-path-provisioner release. Nothing is auto-merged, because a merge to `main` is a deployment. Argo CD, AVP and the compose stack still have to be applied by hand after their PR merges. n8n is held below 3.x and `talosctl` on the nodes' minor version.
 
 Repo-specific gotchas baked into the CI config:
 
@@ -288,6 +288,7 @@ App-of-Apps pattern. Argo CD's `root-app` watches `apps/`, each Application poin
 │   ├── dependabot.yml                     # Weekly github-actions version bumps, grouped
 │   ├── CODEOWNERS
 │   └── pull_request_template.md
+├── renovate.json                          # Image and release update PRs
 ├── root.yaml                              # Single bootstrap App-of-Apps definition
 └── README.md
 ```

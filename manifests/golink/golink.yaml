@@ -48,7 +48,7 @@ spec:
       containers:
       - name: golink
         # Pinned from :main on 2026-12-30 (the 1.0.0 tag is from 2024 and older than :main)
-        image: ghcr.io/tailscale/golink@sha256:c7bd23d468493ff97fc6d1a70ad50913daca585c2c89ce6fb50cced284a82d3e
+        image: ghcr.io/tailscale/golink:main@sha256:c7bd23d468493ff97fc6d1a70ad50913daca585c2c89ce6fb50cced284a82d3e
         # Run as a web server, not a standalone Tailscale node
         args: ["-sqlitedb", "/data/golink.db", "-dev-listen", ":8080"]
         ports:
