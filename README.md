@@ -144,7 +144,7 @@ The principle: **"everything that benefits from K8s on K8s."** The cluster is wh
 
 ### Image pinning
 
-Every container image is pinned to a `sha256` digest with a comment recording when it was pulled from `:latest`. Tags lie. Digests don't.
+Every container image is pinned to a `sha256` digest with the release tag alongside it where the project publishes one. Tags lie. Digests don't.
 
 ### Secrets management
 
@@ -277,6 +277,7 @@ App-of-Apps pattern. Argo CD's `root-app` watches `apps/`, each Application poin
 ├── docs/                                  # Runbooks + operational docs
 │   └── runbooks/
 │       ├── 1password-connect-token-rotation.md   # Every 180 days
+│       ├── bring-up-after-idle.md                # Restart after weeks or months off, then upgrade
 │       ├── backup-restore-drill.md               # Quarterly drill: etcd snapshot validate + restic PVC restore
 │       └── disaster-recovery.md                  # Single-node loss → smoking crater scenarios
 ├── .github/                               # CI/CD + repo hygiene
@@ -321,8 +322,10 @@ Follow [the upstream Helm install](https://tailscale.com/kb/1236/kubernetes-oper
 ### 3. Install Argo CD and expose it to the tailnet
 
 ```bash
-# Install Argo CD core
-kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+# Install Argo CD core. Keep the version in step with the AVP sidecar image in
+# bootstrap/argocd-vault-plugin/repo-server-patch.yaml. Server-side apply is
+# required: some Argo CD CRDs are too large for client-side apply.
+kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml
 
 # Argo CD's server doubles up its TLS, which breaks Tailscale's HTTPS proxy in front of it.
 # Disable the inner TLS so the operator can terminate cleanly.

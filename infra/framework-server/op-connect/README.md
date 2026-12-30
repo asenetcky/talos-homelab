@@ -131,8 +131,11 @@ Then continue with the AVP sidecar patch on `argocd-repo-server` (separate task)
 
 ### Update images
 
+Images are pinned in `docker-compose.yml`, so bump them there first.
+
 ```bash
 cd ~/repos/talos-homelab/infra/framework-server/op-connect
+git pull
 docker compose pull
 docker compose up -d
 ```

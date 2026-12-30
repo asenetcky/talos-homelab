@@ -22,7 +22,7 @@
 
 services:
   tailscale-op-connect:
-    image: tailscale/tailscale:latest
+    image: tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
     container_name: tailscale-op-connect
     hostname: op-connect
     environment:
@@ -46,7 +46,7 @@ services:
     restart: unless-stopped
 
   op-connect-api:
-    image: 1password/connect-api:latest
+    image: 1password/connect-api:1.8.5@sha256:9b653c5e6dc66e7cf61f247a27044b8bb2abecc7a55911eb32916d4fbfb3be12
     container_name: op-connect-api
     network_mode: service:tailscale-op-connect
     depends_on:
@@ -57,7 +57,7 @@ services:
     restart: unless-stopped
 
   op-connect-sync:
-    image: 1password/connect-sync:latest
+    image: 1password/connect-sync:1.8.5@sha256:3e4210b2fd11871782d4aaf9c46c132787c97456f2c857986b38dd0465527020
     container_name: op-connect-sync
     volumes:
       - ./1password-credentials.json:/home/opuser/.op/1password-credentials.json:ro

@@ -173,7 +173,7 @@ The big one. All three nodes lost or being rebuilt. Roughly 2–4 hours.
 1. Install Argo CD core manifests:
 
     ```bash
-    kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+    kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml
     ```
 
 2. Install AVP — CMP plugin ConfigMap + sidecar patch on `argocd-repo-server`:
