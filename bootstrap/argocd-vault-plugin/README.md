@@ -78,7 +78,7 @@ Beszel-agent-key is the natural first-real-Secret to migrate (public SSH key —
 
 ## Reapplying after Argo CD upgrade
 
-If `stable/install.yaml` is reapplied, the AVP patch is wiped (Argo doesn't manage itself). Reapply step 2 above. The CMP ConfigMap survives because it's a separate object, not part of the Argo install.
+Bump the `avp` sidecar image in `repo-server-patch.yaml` to the new Argo CD version, apply the matching `install.yaml` (command in the root README, bootstrap step 3), then reapply step 2 above (Argo doesn't manage itself). The CMP ConfigMap survives because it's a separate object, not part of the Argo install.
 
 ## References
 

@@ -131,7 +131,7 @@ spec:
       securityContext: { runAsUser: 0 }
       containers:
       - name: restic
-        image: restic/restic:0.18.0@sha256:28f29bcc3d38a061e09f825600244cf9854f09dd59443e9cd1dfa038c22b43d2
+        image: restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
         command: ["/bin/sh","-c"]
         args:
           - |

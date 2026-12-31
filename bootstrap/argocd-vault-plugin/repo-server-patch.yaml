@@ -29,20 +29,20 @@ spec:
             name: cmp-plugin
       initContainers:
         - name: download-tools
-          image: alpine:3.20
+          image: alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
           command: [sh, -c]
           args:
             - |
               set -ex
               wget -O /custom-tools/argocd-vault-plugin \
-                https://github.com/argoproj-labs/argocd-vault-plugin/releases/download/v1.18.0/argocd-vault-plugin_1.18.0_linux_amd64
+                https://github.com/argoproj-labs/argocd-vault-plugin/releases/download/v1.18.1/argocd-vault-plugin_1.18.1_linux_amd64
               chmod +x /custom-tools/argocd-vault-plugin
           volumeMounts:
             - mountPath: /custom-tools
               name: custom-tools
       containers:
         - name: avp
-          image: quay.io/argoproj/argocd:v3.3.9
+          image: quay.io/argoproj/argocd:v3.6.7
           command: [/var/run/argocd/argocd-cmp-server]
           envFrom:
             - secretRef:

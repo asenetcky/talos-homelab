@@ -4,7 +4,7 @@
 TBD - created by archiving change add-open-webui-cluster. Update Purpose after archive.
 ## Requirements
 ### Requirement: Open WebUI runs in the cluster
-The system SHALL deploy Open WebUI as a Kubernetes Deployment in a dedicated `open-webui` namespace, using the `ghcr.io/open-webui/open-webui:main` image, with a `Recreate` rollout strategy and a non-root security context (`runAsUser: 1000`, `fsGroup: 1000`).
+The system SHALL deploy Open WebUI as a Kubernetes Deployment in a dedicated `open-webui` namespace, using a `ghcr.io/open-webui/open-webui` release image pinned by digest, with a `Recreate` rollout strategy and a non-root security context (`runAsUser: 1000`, `fsGroup: 1000`).
 
 #### Scenario: Deployment reaches Running state
 - **WHEN** the ArgoCD Application syncs successfully

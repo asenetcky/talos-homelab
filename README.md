@@ -144,7 +144,7 @@ The principle: **"everything that benefits from K8s on K8s."** The cluster is wh
 
 ### Image pinning
 
-Every container image is pinned to a `sha256` digest with a comment recording when it was pulled from `:latest`. Tags lie. Digests don't.
+Every container image is pinned to a `sha256` digest with the release tag alongside it where the project publishes one. Tags lie. Digests don't.
 
 ### Secrets management
 
@@ -222,7 +222,7 @@ Every pull request runs three workflows under `.github/workflows/`. The pipeline
 | `security.yml` | Gitleaks | Secret scan; AVP placeholders allowlisted in `.gitleaks.toml`. Also runs weekly on schedule. |
 | `pr-title.yml` | Semantic PR title | Enforces Conventional Commits (`feat:`, `fix:`, `docs:`, `ci:`, etc.) |
 
-Dependabot (`.github/dependabot.yml`) opens grouped weekly PRs for `github-actions` version bumps. Kubernetes manifest image tags are NOT auto-bumped — Dependabot's `docker` ecosystem only scans Dockerfiles. Renovate would cover manifest image tags if/when that becomes worth the operational cost.
+Dependabot (`.github/dependabot.yml`) opens grouped weekly PRs for `github-actions` version bumps. Everything else is [Renovate](https://docs.renovatebot.com/)'s job (`renovate.json`): it opens PRs on Saturday mornings for images in `manifests/`, the compose stack, the AVP patch, the Argo CD install version and the local-path-provisioner release. Nothing is auto-merged, because a merge to `main` is a deployment. Argo CD, AVP and the compose stack still have to be applied by hand after their PR merges. n8n is held below 3.x and `talosctl` on the nodes' minor version.
 
 Repo-specific gotchas baked into the CI config:
 
@@ -277,6 +277,7 @@ App-of-Apps pattern. Argo CD's `root-app` watches `apps/`, each Application poin
 ├── docs/                                  # Runbooks + operational docs
 │   └── runbooks/
 │       ├── 1password-connect-token-rotation.md   # Every 180 days
+│       ├── bring-up-after-idle.md                # Restart after weeks or months off, then upgrade
 │       ├── backup-restore-drill.md               # Quarterly drill: etcd snapshot validate + restic PVC restore
 │       └── disaster-recovery.md                  # Single-node loss → smoking crater scenarios
 ├── .github/                               # CI/CD + repo hygiene
@@ -287,6 +288,7 @@ App-of-Apps pattern. Argo CD's `root-app` watches `apps/`, each Application poin
 │   ├── dependabot.yml                     # Weekly github-actions version bumps, grouped
 │   ├── CODEOWNERS
 │   └── pull_request_template.md
+├── renovate.json                          # Image and release update PRs
 ├── root.yaml                              # Single bootstrap App-of-Apps definition
 └── README.md
 ```
@@ -321,8 +323,10 @@ Follow [the upstream Helm install](https://tailscale.com/kb/1236/kubernetes-oper
 ### 3. Install Argo CD and expose it to the tailnet
 
 ```bash
-# Install Argo CD core
-kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+# Install Argo CD core. Keep the version in step with the AVP sidecar image in
+# bootstrap/argocd-vault-plugin/repo-server-patch.yaml. Server-side apply is
+# required: some Argo CD CRDs are too large for client-side apply.
+kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml
 
 # Argo CD's server doubles up its TLS, which breaks Tailscale's HTTPS proxy in front of it.
 # Disable the inner TLS so the operator can terminate cleanly.

@@ -3,7 +3,7 @@ kind: Kustomization
 
 # Pull the exact version directly from Rancher
 resources:
-  - https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.30/deploy/local-path-storage.yaml
+  - https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.39/deploy/local-path-storage.yaml
 
 # Apply our Talos /var fix on the fly
 patches:

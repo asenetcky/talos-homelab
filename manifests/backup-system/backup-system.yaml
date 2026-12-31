@@ -137,9 +137,9 @@ spec:
           - name: stage-busybox
             # musl variant — statically-linked (static-pie) so the binary
             # runs inside the scratch talosctl image with zero library
-            # dependencies. Pinned to multi-arch index digest of 1.37.0-musl.
+            # dependencies. Pinned to multi-arch index digest of 1.38.0-musl.
             # Update: skopeo inspect docker://busybox:<tag>-musl | jq .Digest
-            image: busybox:1.37.0-musl@sha256:19b646668802469d968a05342a601e78da4322a414a7c09b1c9ee25165042138
+            image: busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
             # `cp` in busybox is a symlink to /bin/busybox; copying the
             # busybox multi-call binary is enough. `-p` preserves mode (+x).
             command: ["/bin/cp", "-p", "/bin/busybox", "/tools/busybox"]
@@ -154,6 +154,7 @@ spec:
                 cpu: 100m
                 memory: 64Mi
           - name: stage-talosctl
+            # Match the minor version the nodes run; bump it with each Talos upgrade.
             image: ghcr.io/siderolabs/talosctl:v1.13.0@sha256:cf5be4c584572787eda0f5818404d2380f041b1022ce85454b25d4e01334fba6
             # Override the scratch image's entrypoint with the staged
             # busybox binary; invoke its `cp` applet to copy talosctl.
@@ -173,9 +174,9 @@ spec:
             # busybox: small, includes sh + the coreutils used below.
             # musl variant — statically-linked (static-pie) so the binary
             # runs inside the scratch talosctl image with zero library
-            # dependencies. Pinned to multi-arch index digest of 1.37.0-musl.
+            # dependencies. Pinned to multi-arch index digest of 1.38.0-musl.
             # Update: skopeo inspect docker://busybox:<tag>-musl | jq .Digest
-            image: busybox:1.37.0-musl@sha256:19b646668802469d968a05342a601e78da4322a414a7c09b1c9ee25165042138
+            image: busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
             command: ["/bin/sh", "-c"]
             args:
               - |
